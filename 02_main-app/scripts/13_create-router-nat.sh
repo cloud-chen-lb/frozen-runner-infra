@@ -6,6 +6,31 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+if [[ "${BETA_STRICT_PROFILE:-}" == 1 ]]; then
+  source "${SCRIPT_DIR}/../../beta/02_main-app/scripts/lib/strict.sh"
+  tag_value="$(beta_resolve_project_tag)"
+  if beta_needs_create router; then
+    # 在 Beta VPC 建立 Main App Router，不修改既有 Router。
+    gcloud compute routers create "${ROUTER_NAME}" --network="${NETWORK_NAME}" --region="${GOOGLE_PROJECT_REGION}" \
+      --description="Beta Main App 對外連線使用的 Cloud Router。" --project="${GOOGLE_PROJECT_ID}" || { printf 'Router 建立結果待確認，不會自動回滾\n' >&2; exit 1; }
+  fi
+  beta_check router after >/dev/null
+  beta_tag_network_resource routers "$ROUTER_NAME" "$tag_value"
+  if beta_needs_create ip; then
+    # 預留 Beta Main App NAT 的區域 IPv4，可能產生費用。
+    gcloud compute addresses create "${EGRESS_IP_NAME}" --region="${GOOGLE_PROJECT_REGION}" \
+      --description="Beta Main App Cloud NAT 專用固定外部 IP。" --project="${GOOGLE_PROJECT_ID}" || { printf 'IP 建立結果待確認，不會自動回滾\n' >&2; exit 1; }
+  fi
+  beta_check ip after >/dev/null
+  beta_tag_network_resource addresses "$EGRESS_IP_NAME" "$tag_value"
+  if beta_needs_create nat; then
+    # 為 Beta Main App subnet 建立固定 IP NAT，可能產生費用。
+    gcloud compute routers nats create "${NAT_NAME}" --router="${ROUTER_NAME}" --region="${GOOGLE_PROJECT_REGION}" \
+      --nat-external-ip-pool="${EGRESS_IP_NAME}" --nat-custom-subnet-ip-ranges="${MAIN_APP_SUBNET_NAME}:ALL" --project="${GOOGLE_PROJECT_ID}" || { printf 'NAT 建立結果待確認，不會自動回滾\n' >&2; exit 1; }
+  fi
+  beta_check nat after >/dev/null
+  exit 0
+fi
 source "${SCRIPT_DIR}/00_env.sh"
 
 valid_cidr() {

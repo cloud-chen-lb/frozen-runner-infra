@@ -5,15 +5,26 @@ source "${SCRIPT_DIR}/00_env.sh"
 if (($# != 1)); then printf 'Usage: %s <merchant>\n' "$0" >&2; exit 1; fi
 MERCHANT_SLUG="$1"
 [[ "${MERCHANT_SLUG}" =~ ^[a-z][a-z0-9-]{0,30}$ ]] || { printf 'A valid merchant slug is required\n' >&2; exit 1; }
-MERCHANT_ENV_FILE="${SCRIPT_DIR}/env/env-merchant-${MERCHANT_SLUG}.sh"
+MERCHANT_ENV_FILE="${MERCHANT_ENV_FILE:-${SCRIPT_DIR}/env/env-merchant-${MERCHANT_SLUG}.sh}"
 [[ -f "${MERCHANT_ENV_FILE}" ]] || { printf 'Merchant environment file not found: %s\n' "${MERCHANT_ENV_FILE}" >&2; exit 1; }
 source "${MERCHANT_ENV_FILE}"
 
-VM_NAME="${PROJECT_NAME}-${MERCHANT_SLUG}-cosigner"
+VM_NAME="${VM_NAME_OVERRIDE:-${PROJECT_NAME}-${MERCHANT_SLUG}-cosigner}"
 VM_STATIC_IP_NAME="${VM_NAME}-ip"
 VM_SERVICE_ACCOUNT_EMAIL="${MERCHANT_SLUG}-cosigner-sa@${GOOGLE_PROJECT_ID}.iam.gserviceaccount.com"
-if ! gcloud compute addresses describe "${VM_STATIC_IP_NAME}" --project="${GOOGLE_PROJECT_ID}" \
+if [[ "$COSIGNER_DB_MODE" == local ]]; then
+  case "${COSIGNER_RESERVED_IP_STATE:-}" in
+    present) create_ip=false ;;
+    absent) create_ip=true ;;
+    *) printf 'Reserved IP preflight is required\n' >&2; exit 1 ;;
+  esac
+elif gcloud compute addresses describe "${VM_STATIC_IP_NAME}" --project="${GOOGLE_PROJECT_ID}" \
   --region="${GOOGLE_PROJECT_REGION}" >/dev/null 2>&1; then
+  create_ip=false
+else
+  create_ip=true
+fi
+if [[ "$create_ip" == true ]]; then
   gcloud compute addresses create "${VM_STATIC_IP_NAME}" --project="${GOOGLE_PROJECT_ID}" \
     --region="${GOOGLE_PROJECT_REGION}" --network-tier=PREMIUM
 fi

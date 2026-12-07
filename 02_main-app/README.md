@@ -20,7 +20,7 @@
 
 | 序號 | 腳本 | 用途 |
 | --- | --- | --- |
-| 00 | `00_env.sh` | 載入全域與單一模組 env。 |
+| 00 | `00_env.sh` | 供其他腳本載入全域與模組設定，不單獨執行。 |
 | 01 | `01_setup-exec-iam-account-role.sh` | 建立/更新執行者自訂 IAM role。 |
 | 02 | `02_enable-apis.sh` | 啟用 Cloud Build、GAR、IAM、Logging 等 API。 |
 | 03 | `03_setup-cloud-build-iam.sh` | 建立 `cb-share-build` 與建置權限。 |
@@ -44,6 +44,7 @@
 | 21 | `21_run-production-deploy.sh` | 以已建置的 release tag 觸發 migration 後 app deploy。 |
 | 22 | `22_verify-deployment.sh` | 驗證 image、migration job/execution、Cloud Run revision 與選用 smoke test。 |
 | 23 | `23_get-public-ip.sh` | 選用：查詢 Cloud NAT 固定出口 IP。 |
+| 24 | `24_setup-main-app-monitoring.sh` | 唯讀預檢既有監控；明確 `--apply` 才更新。 |
 | 99 | `99_remove-exec-iam-account-role.sh` | 選用清理：只撤銷執行者自訂 role binding，不刪除資源。 |
 
 ## 一次性基礎設施
@@ -121,6 +122,21 @@ bash 02_main-app/scripts/23_get-public-ip.sh
 
 Co-Signer VM、MySQL、KMS、Pairing Token、`.env`、activation 與 callback test 不屬於本模組主流程。
 
+## 健康監控
+
+正式操作先取得授權，唯讀盤點共用管道與既有 Main App 檢查／政策，再由管理員依 [共用 Telegram 手冊](../docs/monitoring/TelegramMonitoring.md#6-已部署轉送函式的人工原始碼發布) 在維護時段發布新版並確認流量、設定、IAM 及 Eventarc；Slack 原生通知獨立，不受 Telegram 短暫中斷影響。不可重跑初次設定取代發布。
+
+在 `scripts/env/env.sh` 設定 `MAIN_APP_MONITORING_HOST` 為既有 Global Load Balancer HTTPS 主機名稱（不含協定、路徑或連接埠）；在 `01_share-resources/scripts/env/env.sh` 設定共用兩管道、topic 與 `MONITORING_MAIN_APP_POLICY_NAME`，名稱須是同專案唯一的既有政策顯示名稱且與轉送 revision 完全一致。獲准後由 infra 專案根目錄執行：
+
+```bash
+bash 02_main-app/scripts/24_setup-main-app-monitoring.sh
+bash 02_main-app/scripts/24_setup-main-app-monitoring.sh --apply
+```
+
+第一行唯讀預檢並列出待變更欄位；確認目標及變更並取得寫入授權後才執行第二行。它只更新唯一且屬於目標專案的既有檢查與引用它的政策，不建立新資源；`--apply` 先驗證接收流量的轉送 revision 政策名稱及共用設定。檢查經 GLB 的 `GET /api/health`，只接受 200、週期 300 秒、逾時 10 秒；政策持續 300 秒，管道精確設為共用 Slack 和 Telegram，只通知 `OPENED`，不保留其他管道。保留既有評估條件與日誌連結；讀回失敗或不符表示結果待確認，不假設回滾。
+
+缺共用設定請依 [共用手冊](../docs/monitoring/SharedMonitoringOperations.md#共用健康監控) 補齊；確認共用資源缺失且原預期已部署，請維運修復原資源，不執行初次建立。權限不足、查詢失敗或設定不符應分別排查並停止。共用驗證通過但 Main App 的 Uptime Check 或政策不存在／不唯一時，請維運確認既有目標，不重跑 `01`。正式端到端驗收尚未執行，須另獲授權，以受控 Cloud Monitoring 開啟事件分別驗證 Main App 和 Co-Signer 均送達 Slack、Telegram 且可區分來源；直接發 Pub/Sub 不算，不製造正式服務或資料庫故障。
+
 ## 清理
 
 ```bash
@@ -129,14 +145,4 @@ bash 02_main-app/scripts/99_remove-exec-iam-account-role.sh
 
 此腳本只撤銷 `EXEC_IAM_ACCOUNT` 的自訂 role binding，不刪除 Cloud Build、GAR、Cloud SQL、Secret Manager、service account、trigger 或網路資源。不可用它替代正式資源刪除流程。
 
-## 測試
-
-測試使用 mock `gcloud`，不會建立 live GCP 資源：
-
-```bash
-bash -n 02_main-app/scripts/*.sh
-bash 02_main-app/tests/cloudbuild-tests.sh
-bash 02_main-app/tests/cloudsql-scripts.sh
-bash 02_main-app/tests/deploy-tests.sh
-bash 02_main-app/tests/secrets-tests.sh
-```
+本機驗證方式見 [主服務測試](../docs/main-app/Testing.md)。

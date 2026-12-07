@@ -65,6 +65,14 @@ test_valid_env_can_be_sourced() {
   )
 }
 
+test_main_app_minimum_instance_is_one() {
+  (
+    PROJECT_NAME=frozen-runner
+    source "${ROOT_DIR}/02_main-app/scripts/env/env.sh"
+    [[ "${APP_MIN_INSTANCE}" == 1 ]]
+  )
+}
+
 test_service_account_ids_reject_non_bare_before_gcloud() {
   local temp_dir log variable value
   temp_dir="$(mktemp -d)"
@@ -431,6 +439,7 @@ EOF
 test_invalid_env_fails_before_gcloud
 test_valid_env_loads
 test_valid_env_can_be_sourced
+test_main_app_minimum_instance_is_one
 test_service_account_ids_reject_non_bare_before_gcloud
 test_role_lifecycle_arguments
 test_run_rejects_invalid_tag_before_gcloud

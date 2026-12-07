@@ -6,6 +6,11 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+if [[ "${BETA_STRICT_PROFILE:-}" == 1 ]]; then
+  source "${SCRIPT_DIR}/../../beta/02_main-app/scripts/lib/strict.sh"
+  beta_check egress-ip after
+  exit 0
+fi
 source "${SCRIPT_DIR}/00_env.sh"
 
 # 唯讀查詢 ${GOOGLE_PROJECT_ID} 的 Cloud NAT 固定外部 IP，不修改資源。

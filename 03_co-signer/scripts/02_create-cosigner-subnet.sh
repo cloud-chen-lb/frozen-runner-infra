@@ -7,6 +7,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/00_env.sh"
+[[ "$COSIGNER_DB_MODE" == external ]] || { printf 'Subnet provisioning requires external mode\n' >&2; exit 1; }
 
 # 唯讀查詢 ${GOOGLE_PROJECT_ID} 的 co-signer subnet 設定，不修改資源。
 if subnet_description="$(gcloud compute networks subnets describe "${COSIGNER_SUBNET_NAME}" \

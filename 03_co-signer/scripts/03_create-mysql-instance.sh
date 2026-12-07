@@ -2,6 +2,7 @@
 set -euo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/00_env.sh"
+[[ "$COSIGNER_DB_MODE" == external ]] || { printf 'MySQL provisioning requires external mode\n' >&2; exit 1; }
 
 [[ "${MYSQL_VERSION}" == MYSQL_8_0 && "${MYSQL_EDITION}" == ENTERPRISE &&
   "${MYSQL_CPU}" =~ ^[0-9]+$ && "${MYSQL_MEMORY_MB}" =~ ^[0-9]+$ &&

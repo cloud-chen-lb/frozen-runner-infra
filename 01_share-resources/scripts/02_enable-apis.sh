@@ -10,13 +10,18 @@ source "${SCRIPT_DIR}/00_env.sh"
 
 required_services=(
   compute.googleapis.com
+  eventarc.googleapis.com
+  eventarcpublishing.googleapis.com
   cloudbuild.googleapis.com
   artifactregistry.googleapis.com
   iam.googleapis.com
   iamcredentials.googleapis.com
   logging.googleapis.com
+  monitoring.googleapis.com
+  pubsub.googleapis.com
   run.googleapis.com
   secretmanager.googleapis.com
+  servicedirectory.googleapis.com
   servicenetworking.googleapis.com
   sqladmin.googleapis.com
   vpcaccess.googleapis.com

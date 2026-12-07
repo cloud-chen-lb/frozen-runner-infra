@@ -51,6 +51,10 @@ cloudsql.users.list,\
 cloudsql.users.update,\
 resourcemanager.projects.get"
 
+if [[ "$COSIGNER_DB_MODE" == local ]]; then
+  ROLE_PERMISSIONS="cloudkms.keyRings.create,cloudkms.keyRings.get,cloudkms.keyRings.list,cloudkms.cryptoKeys.create,cloudkms.cryptoKeys.get,cloudkms.cryptoKeys.list,cloudkms.cryptoKeys.getIamPolicy,cloudkms.cryptoKeys.setIamPolicy,iam.serviceAccounts.create,iam.serviceAccounts.actAs,iam.serviceAccounts.get,iam.serviceAccounts.list,compute.instances.create,compute.instances.get,compute.instances.list,compute.instances.setServiceAccount,compute.instances.setMetadata,compute.disks.create,compute.addresses.create,compute.addresses.get,compute.addresses.list,compute.addresses.use,compute.subnetworks.get,compute.subnetworks.use,compute.subnetworks.useExternalIp,resourcemanager.projects.get"
+fi
+
 # 只把明確的 not-found 當作可建立；認證或其他查詢錯誤必須中止。
 role_error_file="$(mktemp)"
 if role_deleted="$(gcloud iam roles describe "${ROLE_ID}" --project="${GOOGLE_PROJECT_ID}" --format="value(deleted)" 2>"${role_error_file}")"; then
@@ -89,8 +93,14 @@ else
 fi
 
 # 授權執行帳號使用 ${GOOGLE_PROJECT_ID} 的 co-signer role，修改專案 IAM policy。
+member_type=user
+member_account="$EXEC_IAM_ACCOUNT"
+if [[ "$COSIGNER_DB_MODE" == local ]]; then
+  member_type=serviceAccount
+  [[ "$member_account" == *@* ]] || member_account="${member_account}@${GOOGLE_PROJECT_ID}.iam.gserviceaccount.com"
+fi
 gcloud projects add-iam-policy-binding "${GOOGLE_PROJECT_ID}" \
-  --member="user:${EXEC_IAM_ACCOUNT}" \
+  --member="${member_type}:${member_account}" \
   --role="projects/${GOOGLE_PROJECT_ID}/roles/${ROLE_ID}"
 
-echo "Granted projects/${GOOGLE_PROJECT_ID}/roles/${ROLE_ID} to user:${EXEC_IAM_ACCOUNT}."
+echo "Granted projects/${GOOGLE_PROJECT_ID}/roles/${ROLE_ID} to ${member_type}:${member_account}."

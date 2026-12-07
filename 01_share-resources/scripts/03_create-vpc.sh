@@ -6,6 +6,19 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+if [[ "${BETA_STRICT_PROFILE:-}" == 1 ]]; then
+  source "${SCRIPT_DIR}/../../beta/02_main-app/scripts/lib/strict.sh"
+  tag_value="$(beta_resolve_project_tag)"
+  if beta_needs_create vpc; then create_vpc=1; else create_vpc=0; fi
+  if [[ $create_vpc == 1 ]]; then
+    # 在 Beta 專案建立 Main App 專用 VPC；不修改既有網路。
+    gcloud compute networks create "${NETWORK_NAME}" --subnet-mode=custom \
+      --description="Beta Main App 專用自訂模式 VPC。" --project="${GOOGLE_PROJECT_ID}" || { printf 'VPC 建立結果待確認，不會自動回滾\n' >&2; exit 1; }
+  fi
+  beta_check vpc after >/dev/null
+  beta_tag_network_resource networks "$NETWORK_NAME" "$tag_value"
+  exit 0
+fi
 source "${SCRIPT_DIR}/00_env.sh"
 
 if [[ ! "${GOOGLE_PROJECT_REGION}" =~ ^[a-z][a-z0-9-]*[0-9]$ ]]; then

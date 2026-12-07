@@ -12,8 +12,8 @@ APIS=(
   cloudkms.googleapis.com
   compute.googleapis.com
   iam.googleapis.com
-  sqladmin.googleapis.com
 )
+[[ "$COSIGNER_DB_MODE" != external ]] || APIS+=(sqladmin.googleapis.com)
 
 for api in "${APIS[@]}"; do
   enabled_api="$(gcloud services list \

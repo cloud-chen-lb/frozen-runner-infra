@@ -2,6 +2,7 @@
 set -euo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/00_env.sh"
+[[ "$COSIGNER_DB_MODE" == external ]] || { printf 'MySQL provisioning requires external mode\n' >&2; exit 1; }
 
 if (($# != 1)); then printf 'Usage: %s <merchant>\n' "$0" >&2; exit 1; fi
 MERCHANT_SLUG="$1"

@@ -2,6 +2,19 @@
 # 用途：建立或驗證主應用程式 subnet 的 CIDR、VPC 與區域合約。
 set -euo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+if [[ "${BETA_STRICT_PROFILE:-}" == 1 ]]; then
+  source "${SCRIPT_DIR}/../../beta/02_main-app/scripts/lib/strict.sh"
+  tag_value="$(beta_resolve_project_tag)"
+  if beta_needs_create subnet; then
+    # 在 Beta 專用 VPC 建立 Main App subnet；不修改既有 subnet。
+    gcloud compute networks subnets create "${MAIN_APP_SUBNET_NAME}" \
+      --network="${NETWORK_NAME}" --description="Beta Main App 專用子網路。" \
+      --region="${GOOGLE_PROJECT_REGION}" --range="${MAIN_APP_SUBNET_CIDR}" --project="${GOOGLE_PROJECT_ID}" || { printf 'subnet 建立結果待確認，不會自動回滾\n' >&2; exit 1; }
+  fi
+  beta_check subnet after >/dev/null
+  beta_tag_network_resource subnetworks "$MAIN_APP_SUBNET_NAME" "$tag_value"
+  exit 0
+fi
 source "${SCRIPT_DIR}/00_env.sh"
 
 valid_cidr() {

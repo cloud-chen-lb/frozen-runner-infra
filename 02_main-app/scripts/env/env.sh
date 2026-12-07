@@ -66,7 +66,8 @@ APP_RUNTIME_ENV_VARS="NEXT_PUBLIC_APP_DEFAULT_LOCALE=zh-TW,"\
 MIGRATION_RUNTIME_ENV_VARS=""
 # 以下 APP_* 空值代表暫不覆寫 Cloud Run 對應設定，使用平台或部署腳本預設；需要自訂資源限制時才填入要求的 gcloud flag 值。
 # APP_MIN_INSTANCE 是最小 instance 數；格式為非負整數，單位為 instance 數量。
-APP_MIN_INSTANCE=""
+# 部署前設定非負整數，20 建立 trigger、21 執行部署會使用；留空沿用部署預設，改值影響保留實例數與費用；非機密。
+APP_MIN_INSTANCE="1"
 # APP_MAX_INSTANCE 是最大 instance 數；格式為非負整數，單位為 instance 數量。
 APP_MAX_INSTANCE=""
 # APP_CPU 是 Cloud Run container CPU；格式為 gcloud 可接受的 CPU 值，空值代表使用平台或腳本預設。
@@ -97,3 +98,7 @@ PRODUCTION_TRIGGER_NAME="${PROJECT_NAME}-production-deploy-trigger"
 PRODUCTION_APP_NAME="${PROJECT_NAME}-main-app"
 # PRODUCTION_MIGRATION_JOB_NAME 是正式 migration Cloud Run Job 名稱；格式為 GCP job 資源名稱。
 PRODUCTION_MIGRATION_JOB_NAME="${PROJECT_NAME}-db-migration"
+
+# Main App Load Balancer 的 DNS 主機名稱，不含協定、路徑或連接埠。
+# 接上監控前填既有 HTTPS Uptime Check 的主機名稱，不含協定、路徑或連接埠；24 使用。留空停止接線，改值會選擇另一檢查；非憑證。
+MAIN_APP_MONITORING_HOST=""
