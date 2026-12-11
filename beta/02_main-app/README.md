@@ -42,7 +42,7 @@ bash beta/02_main-app/scripts/20_create-auto-deploy-trigger.sh
 
 ## 健康監控
 
-持續監控獨立於部署。入口交接後，設定 `MAIN_APP_MONITORING_URL`，準備 Monitoring API 與 [Beta 共用通知](../01_share-resources/README.md)。目前 `24` 依賴的 `scripts/lib/main-app-monitoring.sh` 不存在，尚不能執行。入口未交接或告警未驗收時，不視為監控完成。
+持續監控獨立於部署。入口交接後，設定 `MAIN_APP_MONITORING_URL`；由管理員準備 Monitoring API 與操作人員 IAM，並視需要設定 [Beta 監控](../04_monitor/README.md)。執行 `beta/04_monitor/scripts/09_setup-main-app-monitoring.sh` 建立或更新監控。入口未交接或告警未驗收時，不視為監控完成。
 
 ## 清理
 

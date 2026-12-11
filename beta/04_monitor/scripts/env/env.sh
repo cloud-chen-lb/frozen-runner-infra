@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Beta 專用的非機密人工交接欄位；不得填入權杖或 Secret 內容。
+# 兩個應用程式共用通知設定。
+# 沒有預設收件處；部署 Telegram 通知時填實際目的地。
+TELEGRAM_CHAT_ID="-5422728974"
+# 核准的 Beta Slack 頻道名稱及 Telegram chat 識別碼。
+# 沒有預設收件處；部署 Slack 通知時填實際目的地。
+MONITORING_SLACK_CHANNEL_NAME=""
+# 預設名稱：${PROJECT_NAME}-alert-topic-telegram
+MONITORING_TELEGRAM_TOPIC=""
+# 預設名稱：${PROJECT_NAME}-alert-channel-telegram
+MONITORING_TELEGRAM_CHANNEL_DISPLAY_NAME=""
+# 預設名稱：${PROJECT_NAME}-alert-channel-slack
+MONITORING_SLACK_CHANNEL_DISPLAY_NAME=""
+# 預設名稱：${PROJECT_NAME}-main-app-health-failure
+MONITORING_MAIN_APP_POLICY_NAME=""

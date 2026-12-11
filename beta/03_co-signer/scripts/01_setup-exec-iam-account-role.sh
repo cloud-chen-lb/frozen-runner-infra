@@ -7,6 +7,8 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/00_env.sh"
+# ROLE_ID 由 PROJECT_NAME 轉成大寫駝峰再接 SafeheronCoSignerBuilderRole。
+# frozen-runner 成為 FrozenRunnerSafeheronCoSignerBuilderRole；顯示名稱為 ${PROJECT_NAME} Safeheron Co-Signer 部署操作員。
 
 # 固定的 Co-Signer 建置權限。
 ROLE_PERMISSIONS="\
@@ -62,12 +64,13 @@ if role_deleted="$(gcloud iam roles describe "${ROLE_ID}" --project="${GOOGLE_PR
       missing_permissions+=("${required_permission}")
     fi
   done
+  # 更新 ${GOOGLE_PROJECT_ID} 既有角色的顯示名稱與描述，寫入含 PROJECT_NAME 的名稱。
+  update_args=(--project="${GOOGLE_PROJECT_ID}" --title="${ROLE_TITLE}" --description="${ROLE_DESCRIPTION}")
   if ((${#missing_permissions[@]})); then
     missing_permissions_csv="$(IFS=,; printf '%s' "${missing_permissions[*]}")"
-    gcloud iam roles update "${ROLE_ID}" \
-      --project="${GOOGLE_PROJECT_ID}" \
-      --add-permissions="${missing_permissions_csv}"
+    update_args+=(--add-permissions="${missing_permissions_csv}")
   fi
+  gcloud iam roles update "${ROLE_ID}" "${update_args[@]}"
 else
   if ! grep -Fq "NOT_FOUND: Resource [projects/${GOOGLE_PROJECT_ID}/roles/${ROLE_ID}] not found." "${role_error_file}" &&
     ! grep -Fq "NOT_FOUND: The role named projects/${GOOGLE_PROJECT_ID}/roles/${ROLE_ID} was not found." "${role_error_file}"; then

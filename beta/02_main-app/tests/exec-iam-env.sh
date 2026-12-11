@@ -25,8 +25,8 @@ export GLOBAL_ENV_FILE="$TEMP_DIR/global.sh" MODULE_ENV_FILE="$TEMP_DIR/module.s
 export GCLOUD_CALLS="$TEMP_DIR/calls" PATH="$TEMP_DIR/bin:$PATH"
 
 bash "$ROOT/beta/02_main-app/scripts/01_setup-exec-iam-account-role.sh"
-grep -q 'iam roles update' "$GCLOUD_CALLS"
-grep -q 'projects add-iam-policy-binding' "$GCLOUD_CALLS"
+grep -q 'iam roles update BetaTestMainAppProvisioningOperator ' "$GCLOUD_CALLS"
+grep -q 'projects add-iam-policy-binding beta-test-project --member=user:test@example.com --role=projects/beta-test-project/roles/BetaTestMainAppProvisioningOperator' "$GCLOUD_CALLS"
 
 sed -i.bak '/POSTGRES_APP_USER=/d' "$TEMP_DIR/module.sh"
 if bash "$ROOT/beta/02_main-app/scripts/00_env.sh" >"$TEMP_DIR/output" 2>&1; then

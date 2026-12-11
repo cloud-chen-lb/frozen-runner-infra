@@ -1,6 +1,6 @@
 # 用自建 Slack App 設定共用告警
 
-> Beta 的 Slack App、Token 與收件方式跟本頁相同。指令改走 [Beta 共用通知](../../beta/01_share-resources/README.md)，不要執行本頁沒有 `beta/` 的正式站路徑。Beta 沒有 `02_enable-apis.sh`。
+> Beta 的 Slack App、Token 與收件方式跟本頁相同。指令改走 [Beta 監控](../../beta/04_monitor/README.md)，不要執行本頁沒有 `beta/` 的正式站路徑。Beta 沒有 `02_enable-apis.sh`。
 
 Main App 與所有商戶 Co-Signer 共用一個 Slack 頻道。首次佈建時，使用**自建 Slack App 的 Bot User OAuth Token** 建立 Cloud Monitoring 原生 `slack` 通知管道。不需要安裝或授權 Google Cloud Monitoring 的 Slack App，也不需要 Incoming Webhook 或轉送函式。Slack 與 Telegram 仍是獨立的通知路徑。
 

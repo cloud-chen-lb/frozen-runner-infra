@@ -1,128 +1,146 @@
 # Telegram 業務告警操作手冊
 
-> Beta 的 Bot、Chat ID 與 Secret 版本做法跟本頁相同。指令改走 [Beta 共用通知](../../beta/01_share-resources/README.md)，不要執行本頁沒有 `beta/` 的正式站路徑。Beta 沒有 `02_enable-apis.sh`，也不使用 `MONITORING_MAIN_APP_POLICY_NAME`。
+本手冊只涵蓋 **beta 的 Telegram 告警設定與驗收**。以下步驟不要套用到正式站；等 beta 驗收通過後，再以此流程為基準另行安排正式站更新與驗收。
 
-Main App 與所有商戶共用同一個業務群組和 Telegram Bot。Monitoring 的 Pub/Sub 管道經 Eventarc 觸發 Cloud Run 轉送；Slack 原生通知獨立運作。此流程僅經離線測試，**操作 Telegram 或 GCP 前均須取得明確授權**；涉及共用 API 的授權須涵蓋該腳本管理的全部專案層級變更。以下指令從專案根目錄執行，不得在正式環境自行試跑。
+告警路徑：Cloud Monitoring → Pub/Sub topic → 帶有 OIDC 身分驗證的 push subscription → Cloud Run → Telegram。不使用 Eventarc。Telegram 和 Slack 可獨立設定；Main App 和逐商戶 Co-Signer 都可先建立監控，再補上通知。
+
+**首次設定從第 0 節開始，依序做到第 6 節。** 所有指令從 repo 根目錄執行，腳本都在 `beta/04_monitor`。操作順序是管理員執行 `01`、`02`、`03`、`04` → `05` 查 Chat ID → 填收件設定並保存 Token → `06` 佈建 → `09` 建立 Main App 檢查後以 `11` 接上；Co-Signer 先 `12` 再逐商戶 `13`，再以 `15` 接上。不需要 Slack 就不要跑 `07`、`08`、`10`、`14`，也不要為了另一種通知往回重跑。
+
+## 0. 準備 beta 專案與操作權限
+
+1. 在操作端準備 Bash、`curl`、`jq` 與 Google Cloud CLI。用 `gcloud auth login` 登入管理員授權的操作帳戶，並以 `gcloud auth list` 核對目前使用的帳戶；這兩個指令只處理本機登入與帳戶查詢，不部署資源。
+2. 開啟 `beta/global-env/env.sh`：`GOOGLE_PROJECT_ID` 是 GCP Console 的 beta 專案 ID，`GOOGLE_PROJECT_REGION` 為 `asia-east1`，`PROJECT_NAME` 是現有 beta 資源命名前綴，`EXEC_IAM_ACCOUNT` 填核准的操作帳戶（Co-Signer 共用載入流程會用到）。若已設定就核對後沿用。`MAIN_APP_MONITORING_URL` 等第 5 節接 Main App 再確認。
+3. 同一 `EXEC_IAM_ACCOUNT` 使用既有權限，在同一 beta 專案依序執行 `01` 授予部署角色、`02` 建立來源 bucket、`03` 建立身分、`04` 設定 IAM；不需要第二位操作人員或 Slack 腳本。此帳戶須已有自訂角色與專案 IAM 管理、`03` 的服務帳戶建立、監控帳戶 IAM 及指定 GAR 儲存庫 IAM 管理權。Beta 沒有 API 啟用入口，API 須預先啟用。
+
+   `01` 授予來源 bucket 的列出與建立，並用獨立條件角色補指定 bucket 的 IAM 讀寫與中繼資料更新（`storage.buckets.update`）；`04` 使用既有 GAR IAM 管理權，僅在指定儲存庫授予部署者下載映像。若之前在 `02` 或 `04` 因 bucket 權限失敗，先重跑 `01` 更新角色，再重跑失敗的腳本。`99` 撤銷本流程暫時綁定，不撤原有管理權或常駐服務帳戶權限。
+
+   `01` 需要既存 `iam.roles.list`。`99` 需要撤銷部署角色後仍可用的 `serviceusage.services.list`；GAR API 啟用時需 `artifactregistry.repositories.list`，目標儲存庫存在時需其 `artifactregistry.repositories.getIamPolicy`，僅在精確綁定存在時需要 `artifactregistry.repositories.setIamPolicy`。Telegram 使用者應保持 GAR API 啟用至 `99` 完成；若先前停用，重新啟用後重跑 `99` 以檢查可能保留的儲存庫綁定。Slack-only 不需新增 GAR IAM 寫入或管理權。
+
+   ```bash
+   bash beta/04_monitor/scripts/01_setup-exec-iam-account-role.sh
+   bash beta/04_monitor/scripts/02_create-telegram-source-bucket.sh
+   bash beta/04_monitor/scripts/03_setup-telegram-service-accounts.sh
+   bash beta/04_monitor/scripts/04_setup-telegram-iam.sh
+   ```
+
+| 執行項目 | 管理員需先準備 |
+| --- | --- |
+| `06` Telegram 通知 | 啟用 Cloud Monitoring、Pub/Sub、Secret Manager、Cloud Run、IAM、Cloud Build、Artifact Registry API。沿用 Main App 準備的同專案與區域標準 Docker 儲存庫 `${PROJECT_NAME}-container-repository`；`02` 建立來源 bucket，`03` 建立共用監控帳戶、Pub/Sub 代理及 Telegram Secret 容器，`04` 設定 IAM，不建立或修改儲存庫。帳戶在該 bucket 授予物件讀取、在整個共用儲存庫授予映像寫入，日誌寫入則是專案層級例外。Secret 的有效版本由獲授權人員另行準備。 |
+| `09` Main App | 已啟用 Monitoring API；操作帳戶具 Uptime Check 與告警政策的列出、建立及更新權限。 |
+| `12`、`13` Co-Signer（只在需要時） | 啟用 Monitoring、Service Directory、Service Networking、Compute Engine API。`12` 需要專案與 IAM policy 讀取／設定、namespace 列出／建立；`13` 需要專案及 VM 讀取、Compute 防火牆讀寫與網路 policy 更新、Service Directory service／endpoint 讀寫、網路專案的 `servicedirectory.networks.attach`，以及 Monitoring Uptime Check／告警政策讀寫。 |
+
+`06` 使用共用監控帳戶進行建置，因此該帳戶也具有其他監控用途所授權的權限。白名單來源上傳至 `${GOOGLE_PROJECT_ID}-${PROJECT_NAME}-telegram-mon-source`，建置日誌寫入 Cloud Logging，部署使用建置結果的映像 digest。每次部署的來源物件及映像會保留，請由管理員安排保留期限與清理。資源範圍授權能否滿足實際 beta 建置後端尚待驗收，既有或繼承的有效權限亦未稽核；失敗時不要自動擴權。
+
+`02` 對新建及既有來源 bucket 啟用統一 bucket 層級存取（UBLA）並更新 Label；既有 bucket 的物件 ACL 將不再控制存取，執行前須確認影響。`04` 在監控服務帳戶授予 `EXEC_IAM_ACCOUNT` 的 `roles/iam.serviceAccountUser`（含 actAs），並授予 Pub/Sub 服務代理 `roles/iam.serviceAccountTokenCreator`，供推播身分權杖使用。
+
+執行 `06` 的部署操作帳戶須事先在該共用儲存庫具備 `artifactregistry.repositories.downloadArtifacts` 權限；此為既有資源層級前置授權，腳本不會自動授予。
+
+Telegram 和 Co-Signer 使用的 Google Monitoring 通知服務代理是 `service-PROJECT_NUMBER@gcp-sa-monitoring-notification.iam.gserviceaccount.com`；`PROJECT_NUMBER` 可在 Console 的 beta 專案資訊查到，不需填入設定檔。若代理尚不存在，請管理員在 Monitoring → Alerting → Edit notification channels 開始新增 Pub/Sub 管道以觸發建立（觸發後可取消），再執行 `06` 或 `12`。遇到 API 或權限錯誤，請管理員補齊後重跑該步驟，不假設腳本已回滾。
 
 ## 1. 確認群組與建立 Bot
 
-1. 向業務確認核准的群組、成員、告警內容及管理人；不要將測試訊息送到未核准群組。
-2. 由獲授權的人員在 Telegram 與官方 [@BotFather](https://t.me/BotFather) 建立專用 Bot，安全保存 Bot Token；不要貼到工單、聊天、版本控制或終端機指令中。
-3. 將 Bot 加入核准群組，確認有發言權限；在群組送出一則不含敏感資料的訊息或對 Bot 發送 `/start`，讓 Bot 可取得更新。若其他程式正使用 webhook 或消費更新，先協調，不要擅自停用或變更。
+1. 確認經核准的 beta 告警群組，由授權人員透過官方 [@BotFather](https://t.me/BotFather) 建立專用 Bot，安全保存 Bot Token。
+2. **加入群組：**請有新增成員權限的人員開啟目標群組，點群組名稱 →「新增成員」，搜尋 Bot 的 `@username` 並加入，再從成員清單核對帳號。若無法加入，先確認操作者有邀請權限，再請 Bot 擁有者到 `@BotFather` 用 `/setjoingroups` 確認允許該 Bot 加入群組。
+3. **確認發言權限：**請群組管理員到「群組資訊 → 編輯／管理群組 → 權限」，確認一般成員可以傳送文字，並在成員清單或權限例外中確認 Bot 沒有被單獨禁言。選單名稱可能因裝置而異。一般成員能發言時，Bot 不必升為管理員；若群組刻意限制一般成員發言，請由管理員評估是否能只對 Bot 開放，不要為了告警放寬全群組權限。
+
+**看到 `has no access to messages`？** 這表示 Bot 無法讀取一般群組對話，通常是因為 [Telegram 群組隱私模式](https://core.telegram.org/bots/features#privacy-mode) 已開啟，**不是禁言提示**。隱私模式下，Bot 仍可收到明確指定給它的指令。告警轉送不需要讀取一般對話，不必為此關閉隱私模式或提升權限。部署後依第 6 節確認群組真的收到 Bot 訊息。
 
 ## 2. 取得群組 Chat ID
 
-在可信任的互動式 Bash 終端機執行，不使用錄影、終端機紀錄或日誌；執行前先停用 shell 追蹤、verbose 模式及 DEBUG trap，確認沒有其他 trap 或外部監控會記錄輸入。下列流程用 shell builtin 讀入 Token，透過 curl 設定的 stdin 傳遞 URL，僅輸出群組 Chat ID，不輸出原始更新或錯誤內容。Token 不出現在指令參數；請勿自行加上 `set -x`、`curl -v`、request trace 或輸出變數。若環境不可信，勿執行。
+1. 若 Bot 已由其他程式接收更新，先與維護人員協調。Webhook 與 `getUpdates` 不能同時使用，不要自行停用 webhook。
+2. 用自己的 Telegram 帳號在目標群組送出 `/start@實際Bot帳號`（例如 `/start@frozenrunner_beta_bot`），不要只送 `/start` 或寫成 `@bot /start`。告警 Bot 不會回覆，不用等。
+3. 在可信任、未錄影或記錄輸入的互動式終端機執行 `05`；提示 `Bot Token:` 時輸入第 1 節取得的 Token。輸入不回顯，腳本只列出群組 ID。不要開啟 shell 或 HTTP 追蹤，不要把 Token 貼進指令或聊天。
 
 ```bash
-(
-  set +x +v
-  trap - DEBUG
-  unset SSLKEYLOGFILE
-  read -r -s -p 'Bot Token: ' token
-  printf '\n' >&2
-  [[ "$token" =~ ^[0-9]+:[A-Za-z0-9_-]+$ ]] || { printf 'Token 格式不符\n' >&2; exit 1; }
-  printf 'url = "https://api.telegram.org/bot%s/getUpdates"\nsilent\n' "$token" |
-    command curl --disable --noproxy '*' --config - 2>/dev/null |
-    jq -er '[.result[]?.message.chat | select(.type == "group" or .type == "supergroup") | .id] | unique | .[]'
-  unset token
-)
+bash beta/04_monitor/scripts/05_get-telegram-chat-id.sh
 ```
 
-核對業務群組實際 ID（可能為負數）；有多個 ID 時不要任選，請在安全環境與管理人確認。沒有結果或查詢失敗時確認訊息、Bot 權限與 webhook 狀態；不要印出 API 回應排錯。群組升級或遷移可能改變 Chat ID，須經授權重新核對並處理部署設定。
+Chat ID 可能是負數，請保留負號。即使只回傳一筆，也請與群組管理人確認；Telegram 可能回傳先前的群組更新。查不到時，確認指令是在目標群組而非私訊送出，以及 Bot 是否正在使用 webhook。群組遷移後可能需要重新取得 ID。
 
-## 3. 保存 Token 並固定版本
+## 3. 填寫設定並保存 Token
 
-在 Secret Manager Console 以受控方式建立專用 Secret 並新增 Token 版本，或由授權人員使用公司核准的安全輸入流程；不要將明文放在指令參數、檔案、日誌或 Git。記下 Secret **名稱**及已啟用的正整數版本號，不記錄明文。`latest` 不受腳本接受；輪替時先新增並啟用版本，經核准處理 Cloud Run 設定漂移及重新部署，再驗證後才依政策停用舊版本。腳本遇到既有服務版本、Chat ID 等設定不符會停止，不會自動更新。
+完成第 2 節時，你手上只需要有 **Bot Token** 和 **群組 Chat ID**。在 `beta/04_monitor/scripts/env/env.sh` 修改以下既有欄位，不要整段覆蓋設定檔：
 
-在 `01_share-resources/scripts/env/env.sh` 填入非機密設定（值僅為範例）。`MONITORING_MAIN_APP_POLICY_NAME` 必須是同專案唯一的既有 Main App 政策顯示名稱，且不得符合 Co-Signer 政策命名規則；名稱變更後須同步重新發布轉送函式：
-
-```bash
-MONITORING_SLACK_CHANNEL="projects/example-project/notificationChannels/1234567890"
-MONITORING_TELEGRAM_TOPIC="projects/example-project/topics/cosigner-telegram"
-MONITORING_TELEGRAM_CHANNEL="" # 執行 05 後填入其輸出的完整名稱
-TELEGRAM_CHAT_ID="-1001234567890"
-TELEGRAM_TOKEN_SECRET="cosigner-telegram-token"
-TELEGRAM_TOKEN_SECRET_VERSION="1"
-MONITORING_MAIN_APP_POLICY_NAME="example-main-app-health"
-```
-
-Slack 管道先依 [Slack 手冊](SlackMonitoring.md) 建立；topic 必須屬於目前專案，Secret 名稱不含完整資源路徑。Chat ID 雖不是 Token，也應按公司規範限制散布。
-
-## 4. 部署前 IAM 預檢
-
-請具備權限的管理員先核對目標專案、區域、現有資源及有效 IAM，包含資源直接政策與專案、資料夾、組織繼承的 allow／deny、條件、群組成員與自訂角色權限。使用 Google Cloud Console 的 IAM Policy Analyzer、Policy Troubleshooter 等工具逐一分析以下資源和相關主體；查詢不到、無權檢視或結果不確定都須停止，不能視為無授權。新建資源尚不存在時，先查其預期父層的繼承權限；建立後再核對實際有效權限。僅查資源的 `get-iam-policy` 不代表有效權限完整。
-
-| 資源 | 預期最小授權及人工核查 |
+| 欄位 | 首次部署怎麼填 |
 | --- | --- |
-| 專用 Pub/Sub topic | Monitoring 通知服務代理 `service-PROJECT_NUMBER@gcp-sa-monitoring-notification.iam.gserviceaccount.com` 的 `roles/pubsub.publisher`；確認無非預期發布者。 |
-| 指定 Secret | `telegram-notifier-runtime@PROJECT_ID.iam.gserviceaccount.com` 的 `roles/secretmanager.secretAccessor`；確認無非預期讀取者。 |
-| Cloud Run `monitoring-telegram-notifier` | `telegram-notifier-trigger@PROJECT_ID.iam.gserviceaccount.com` 的 `roles/run.invoker`；確認無非預期呼叫者、`allUsers` 或 `allAuthenticatedUsers`，並核對 internal ingress 及 IAM 驗證。 |
+| `TELEGRAM_CHAT_ID` | 填入第 2 節查到並核對的實際群組 ID，保留負號。若已填正確就不用改。 |
+| `MONITORING_TELEGRAM_TOPIC` | Pub/Sub topic 名稱，留空使用下列預設；既有部署須沿用原 topic，因為既有 push subscription 不能更換 topic。 |
+| `MONITORING_TELEGRAM_CHANNEL_DISPLAY_NAME` | Monitoring 管道顯示名稱，留空使用下列預設；不需回填管道 ID。 |
 
-腳本只檢查直接綁定，遇到不符即停止；不自動刪除任何授權。其他必要平台服務代理與部署權限由管理員依實際平台需求及最小權限核對，不要自行移除。發現非預期授權時停止，依核准流程處理後重新預檢。
+以下名稱欄位未設定或留空時使用預設；要覆寫時在同一設定檔填入名稱，並在建立資源與接上監控時保持一致：
 
-## 5. 首次建立的核准後部署順序
+通知欄位預設均留空；只有下列四個名稱由共用載入器在執行時推導，其他欄位不會自動填入。
 
-確認 `global-env/env.sh` 的專案與區域、必要 API 和權限，以及 `bash`、`gcloud`、`curl`、`jq` 可用。先完成上述 Bot、Secret、Slack 與 IAM 預檢，然後依序執行：
+| 欄位 | 預設名稱 |
+| --- | --- |
+| `MONITORING_TELEGRAM_TOPIC` | `${PROJECT_NAME}-alert-topic-telegram` |
+| `MONITORING_TELEGRAM_CHANNEL_DISPLAY_NAME` | `${PROJECT_NAME}-alert-channel-telegram` |
+| `MONITORING_SLACK_CHANNEL_DISPLAY_NAME` | `${PROJECT_NAME}-alert-channel-slack` |
+| `MONITORING_MAIN_APP_POLICY_NAME` | `${PROJECT_NAME}-main-app-health-failure` |
 
-```bash
-bash 01_share-resources/scripts/02_enable-apis.sh
-bash 01_share-resources/scripts/05_setup-telegram-monitoring.sh
-```
+更改 topic 名稱不會自動遷移既有、無法更換 topic 的 push subscription；請先由管理員確認處置方式。
 
-將 `05` 輸出的 `Telegram notification channel: projects/.../notificationChannels/...` 完整資源名稱填入 `MONITORING_TELEGRAM_CHANNEL`，核對其類型為 Pub/Sub、啟用且指向指定 topic，再複核新資源的有效 IAM。共用通知就緒後，設定一次共用監控：
+**Bot Token 不寫入 `env.sh`。** 先執行 `03_setup-telegram-service-accounts.sh`，由腳本建立或沿用名為 `${PROJECT_NAME}-telegram-bot-token` 的 Secret 容器。不要在 Console 另外建立同名 Secret。容器已存在時腳本只補 Label，不重建。
 
-```bash
-bash 03_co-signer/scripts/11_setup-monitoring-shared.sh
-```
+然後由獲授權的人員用 GCP Console 選取 beta 專案 → Secret Manager，開啟該 Secret，把第 1 節取得的 Token 存成啟用版本。若已有啟用且正確的最新版本，直接沿用；否則點「新增版本」。
 
-新商戶已安裝、配對、啟用且私人 `/check` 可連線後，設定該商戶監控：
+`06` 不建立 Secret 容器，Cloud Run 執行個體啟動時取用 `latest`。容器不存在會停止，請先重跑 `03`。若因缺少版本而部署失敗，補上啟用版本後重跑 `06` 即可。
 
-```bash
-bash 03_co-signer/scripts/12_setup-merchant-monitoring.sh MERCHANT_SLUG
-```
+## 4. 部署 Telegram 通知
 
-既有僅 Slack 政策則在取得明確遷移授權後，由單一操作者改執行：
+完成第 0 節的權限準備與第 3 節的設定、Secret 版本後，執行：
 
 ```bash
-bash 03_co-signer/scripts/12_setup-merchant-monitoring.sh MERCHANT_SLUG --migrate-telegram
+bash beta/04_monitor/scripts/06_deploy-telegram-notifier.sh
 ```
 
-將 `MERCHANT_SLUG` 換成實際商戶 slug；既有政策遷移的單人操作、漂移及讀回失敗處置見 [Slack 手冊](SlackMonitoring.md#既有告警政策遷移至雙管道)。腳本失敗可能已建立或更新部分資源，不假設回滾；先人工核對現況再依授權處理。
+腳本建立或更新 topic、Monitoring 通知管道、Cloud Run 和 push subscription；共用服務帳戶 `${PROJECT_NAME}-monitor` 同時作為 Cloud Run 執行身分與 push 呼叫身分。不需複製或回填管道 ID，也不需要先設定 Slack。若腳本提示沿用既有訂閱的 topic，請確認訂閱與通知管道使用同一個 topic；不一致時交由管理員處理，不要直接刪除重建。
 
-## 6. 已部署轉送函式的人工原始碼發布
+`06` 不建立 Secret 容器。容器已存在時只補 Label，不建立版本或讀取 Secret 值；它會在 topic 授予 Monitoring 通知服務代理 `roles/pubsub.publisher`、在 Secret 授予監控服務帳戶 `roles/secretmanager.secretAccessor`，以及在 Cloud Run 服務授予該帳戶 `roles/run.invoker`。
 
-此節適用既有函式版本變更，不可重跑 `05` 或其他初次設定取代發布。先取得涵蓋唯讀盤點及刪除重建的明確授權與維護時段；確認同專案、同區域、同名 `monitoring-telegram-notifier`，並唯讀盤點服務與接收流量的 revision、現有直接及有效 IAM、runtime／trigger 身分、環境設定與 Secret 名稱及固定版本（不讀取秘密值）、Pub/Sub topic、Eventarc 目的地／路徑及其 subscription 重試設定、Slack 與兩個通知管道。確認 Main App 政策名稱同專案唯一且不符合 Co-Signer 命名，記錄可安全比對的非機密設定。查詢失敗、權限不足或盤點不符時停止，請管理員處理；預期已存在的資源缺失時先修復原資源，不執行初次建立。
+## 5. 將監控接到 Telegram
 
-目前 `gcloud run deploy --function` 可建立服務，不能保證僅更新；因此在核准維護時段由管理員**只刪除 Cloud Run 函式服務，並以相同專案、區域及名稱從原始碼重新建立**。資源 ID 可能變更，Telegram 轉送短暫中斷；原生 Slack 不受影響。不刪除或重建 Slack、Pub/Sub、Eventarc、Secret、服務帳戶，不更動重試設定，也不承諾補送。腳本不會自動刪除或重建既有函式。執行前確認目前 gcloud 支援以下選項、盤點值及刪除範圍，若無法保留契約則停止並重新評估；以下佔位符由管理員依盤點填入，禁止填入 Token 明文。
+`09`、`12`、`13` 建立檢查或共用 namespace，不接通知管道。Uptime Check、告警政策及通知管道不能加 `${PROJECT_NAME}=${資源類型}` Label。
 
-**人工步驟 1：刪除。** 核對目標後只執行下列刪除，不與部署串接：
+### Main App（`09`）
+
+先確認 beta Main App 已部署，從部署成果取得它對外的 HTTPS 網址，例如 `https://beta.example.com`，填入 `beta/global-env/env.sh` 的 `MAIN_APP_MONITORING_URL`。腳本使用該主機檢查 `GET /api/health`，預期 HTTP `200`。`MONITORING_MAIN_APP_POLICY_NAME` 未另行配置時沿用預設，不必填。
+
+若變更 `MONITORING_MAIN_APP_POLICY_NAME`，在共用設定檔設定新名稱，讓 `06` 與 `09` 使用同一名稱；須重跑 `06` 更新 Telegram 轉送服務，再執行 `09` 並依第 6 節實際驗證 Telegram 收件與 Main App 辨識。這不保證替既有政策更名或遷移；先核對既有政策及影響，不要假設舊政策會被移除。
 
 ```bash
-gcloud run services delete monitoring-telegram-notifier --project="PROJECT_ID" --region="REGION"
+bash beta/04_monitor/scripts/09_setup-main-app-monitoring.sh
+bash beta/04_monitor/scripts/11_attach-telegram-to-main-app.sh
 ```
 
-**人工關卡：確認刪除完成。** 由有權限的管理員針對同專案及區域，成功列出 Cloud Run 服務並確認清單中沒有該名稱，或使用能辨識結構化 `NOT_FOUND` 的授權查詢確認該服務不存在。刪除命令成功本身不足以證明不存在；權限不足、認證失敗、查詢失敗、逾時或結果不確定都不是不存在，須停止，查明後重新確認。未取得肯定的不存在證據不得部署。
+`11` 不帶參數，也不接受商戶代號。需要 Slack 才另外執行 `10_attach-slack-to-main-app.sh`。只需要一種就只跑一種。
 
-**人工步驟 2：從原始碼部署。** 只有通過上述關卡後才單獨執行：
+### Co-Signer（首次 `12`，再逐商戶 `13`）
+
+先確認要監控的 beta 商戶已完成部署與配對，且既有 VM 的私有 `GET /check` 預期回 HTTP `200`、JSON `status=UP`。在 `beta/03_co-signer/scripts/env/env-merchant-<merchant>.sh` 確認 `VM_ZONE` 為此 VM 的實際區域分區（zone），可在 Compute Engine 的 VM 執行個體清單查到。腳本預設 VM 名稱為 `${PROJECT_NAME}-<merchant>-cosigner`，不同才填 `VM_NAME_OVERRIDE`。`<merchant>` 用同一個商戶代號替換，與部署時的商戶設定檔一致。
+
+首次在這個 beta 專案與區域設定 Co-Signer 監控時執行 `12`，**不帶商戶名稱**；再為每個已配對商戶各跑一次 `13`：
 
 ```bash
-gcloud run deploy monitoring-telegram-notifier --project="PROJECT_ID" --region="REGION" \
-  --source=01_share-resources/functions/telegram-notifier --function=notifyTelegram --base-image=nodejs22 \
-  --ingress=internal --invoker-iam-check --no-allow-unauthenticated \
-  --service-account="telegram-notifier-runtime@PROJECT_ID.iam.gserviceaccount.com" \
-  --set-env-vars="GOOGLE_PROJECT_ID=PROJECT_ID,MONITORING_TELEGRAM_TOPIC=projects/PROJECT_ID/topics/TOPIC,TELEGRAM_CHAT_ID=CHAT_ID,PROJECT_NAME=PROJECT_NAME,MONITORING_MAIN_APP_POLICY_NAME=POLICY_NAME" \
-  --set-secrets="TELEGRAM_BOT_TOKEN=SECRET_NAME:VERSION"
+bash beta/04_monitor/scripts/12_setup-cosigner-monitoring-shared.sh
+bash beta/04_monitor/scripts/13_setup-merchant-monitoring.sh MERCHANT_SLUG
 ```
 
-以 Google 代管建置，不自行建置或管理映像；政策名稱等值若包含逗號或特殊字元，先使用 gcloud 支援的安全字典分隔方式，勿直接套用範例。
+將 `MERCHANT_SLUG` 換成上面的商戶代號。完成 `06` 並建立監控後再接上 Telegram。Main App 用 `11`，不帶參數；商戶用 `15` 並傳同一個商戶代號。若需要 Slack，先以 `07` 建立管道，Main App 再執行 `10`，商戶再執行 `14`。只需要一種通知就只執行對應指令，不要往回重跑；未接管道時不會送出通知。Main App 政策名稱變更另依上節處理。
 
-**人工步驟 3：恢復授權及讀回。** 原始碼部署後，先檢查新服務的直接及有效 IAM，對照事前盤點及第 4 節；由授權管理員將 `roles/run.invoker` 恢復給事前確認的**既有 Eventarc trigger 服務帳戶**，身分及授權須與盤點完全一致，不得授予公開存取。若發現非預期 IAM 或其他漂移，停止並交由授權人員審查；不得自動移除非預期授權，也不得逕自擴大授權。讀回確認直接與有效授權及 `internal`、IAM 驗證、runtime 身分、Secret 參照、環境設定、唯一政策名稱均符合盤點，且新版 revision 接收 100% 流量。
+```bash
+bash beta/04_monitor/scripts/11_attach-telegram-to-main-app.sh
+bash beta/04_monitor/scripts/15_attach-telegram-to-merchant.sh MERCHANT_SLUG
+```
 
-再讀回既有 Eventarc trigger，確認它未被重建或變更，仍指向同區同名服務及原路徑，trigger 身分、topic、subscription 及重試設定均與盤點一致。任何查詢或讀回失敗、不符或無法確認皆停止，標示結果待確認，不假設成功或已復原；全部通過後才依 [Main App 流程](../../02_main-app/README.md#健康監控) 預檢及明確 `--apply`。Co-Signer 維持原有設定順序。
+## 6. 驗收
 
-## 7. 驗收邊界
+1. 在 beta Console 的 Monitoring → Uptime checks 確認所選 Main App 與商戶檢查正常；到 Monitoring → Alerting 開啟相應的告警政策，核對已接上第 4 節取得的通知管道。
+2. 取得核准後，在 beta 測試時段讓選定對象的健康檢查暫時失敗，等 Cloud Monitoring 開啟 incident，確認預期群組收到 Bot 訊息，且能分辨 Main App 或對應商戶。測試後恢復健康檢查，確認監控回到正常狀態。
+3. 只通知異常開啟，不通知恢復。Telegram 傳送失敗會由 Pub/Sub 重送，可能收到重複訊息。若只直接發布 Pub/Sub 訊息，僅驗證轉送鏈路，不能視為健康檢查與告警政策已完成端到端驗收。
 
-正式驗收尚未執行，須另獲明確授權：確認公網及未授權身分無法呼叫 Cloud Run；確認 Eventarc 能觸發且 Telegram 僅收到業務必要內容；以受控的 Cloud Monitoring 開啟事件，分別確認 Main App 和 Co-Signer 都送到 Slack 與 Telegram 且訊息可區分來源。直接發 Pub/Sub 只驗證轉送，不是端到端驗收；Slack 測試通知也不能證明服務告警正常。不製造正式服務或資料庫故障。此設計不提供跨區備援、死信或額外送達保證。
+## 後續維護：更新通知或輪替 Token
 
-參考：[Telegram Bot API](https://core.telegram.org/bots/api)、[IAM Policy Analyzer](https://cloud.google.com/policy-intelligence/docs/analyze-iam-policies)、[Cloud Run ingress](https://cloud.google.com/run/docs/securing/ingress)。
+更新轉送程式或變更告警群組後，依第 4 節重跑 `06`；輪替 Token 時，先依第 3 節在同一個 Secret 新增啟用版本，再重跑 `06`，因為既有執行個體不會立即換值。完成後依第 6 節驗收。不必先刪除 Cloud Run 或其他通知資源。
+
+參考：[Telegram Bot API](https://core.telegram.org/bots/api#getupdates)、[Pub/Sub 驗證推送](https://cloud.google.com/pubsub/docs/authenticate-push-subscriptions)、[Cloud Run Secret](https://cloud.google.com/run/docs/configuring/services/secrets)。

@@ -31,6 +31,8 @@ ${PROJECT_NAME}=${資源類型}
 | `cloud-run-job` | Cloud Run job |
 | `cloud-run-worker` | Cloud Run worker。沒有建立這類資源時保留名稱，不為了標記而新增資源 |
 | `storage` | Persistent Disk，包含 VM 開機磁碟。不是 Cloud Storage bucket |
+| `gcs` | Cloud Storage bucket |
+| `service-directory-namespace` | Service Directory namespace |
 | `eventarc` | Eventarc trigger |
 | `artifact-registry` | Artifact Registry repository |
 

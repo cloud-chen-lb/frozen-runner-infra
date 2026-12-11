@@ -1,14 +1,20 @@
 #!/usr/bin/env bash
-# 用途：建立或更新 CloudSQLProvisioningOperator 自訂 role 並授予執行帳號。
+# 用途：建立或更新 Main App 部署操作員角色並授予執行帳號。
 # 流程：載入設定，依 role 是否存在執行 create/update，再套用專案 IAM binding。
 # 重要變數：ROLE_PERMISSIONS、GOOGLE_PROJECT_ID、EXEC_IAM_ACCOUNT；資源影響：修改 role 與 IAM policy。
 # 安全限制：權限固定涵蓋 Cloud SQL 建立/使用者管理，不包含密碼內容。
 set -euo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/00_env.sh"
-ROLE_ID="MainAppProvisioningOperator"
-ROLE_TITLE="Main app 佈建操作員"
-ROLE_DESCRIPTION="佈建主應用程式與部署流程所需的權限"
+role_prefix=""
+IFS='-_' read -r -a role_parts <<< "${PROJECT_NAME}"
+for role_part in "${role_parts[@]}"; do
+  [[ -n "$role_part" ]] || continue
+  role_prefix+="$(printf '%s' "${role_part:0:1}" | tr '[:lower:]' '[:upper:]')${role_part:1}"
+done
+ROLE_ID="${role_prefix}MainAppProvisioningOperator"
+ROLE_TITLE="${PROJECT_NAME} Main App 部署操作員"
+ROLE_DESCRIPTION="部署 ${PROJECT_NAME} Main App 所需的權限"
 ROLE_PERMISSIONS="cloudbuild.builds.create,cloudbuild.builds.get,cloudbuild.builds.list,cloudbuild.connections.create,cloudbuild.connections.get,cloudbuild.repositories.create,cloudbuild.repositories.get,artifactregistry.repositories.create,artifactregistry.repositories.get,artifactregistry.repositories.list,cloudsql.instances.get,cloudsql.instances.list,cloudsql.databases.create,cloudsql.databases.get,cloudsql.databases.list,cloudsql.users.create,cloudsql.users.get,cloudsql.users.list,compute.addresses.create,compute.addresses.get,compute.addresses.list,compute.addresses.use,compute.subnetworks.create,compute.subnetworks.get,compute.subnetworks.list,compute.subnetworks.use,compute.routers.create,compute.routers.get,compute.routers.list,compute.routers.update,iam.roles.create,iam.serviceAccounts.create,iam.serviceAccounts.get,iam.serviceAccounts.getIamPolicy,iam.serviceAccounts.setIamPolicy,secretmanager.secrets.create,secretmanager.secrets.get,secretmanager.secrets.list,secretmanager.secrets.getIamPolicy,secretmanager.secrets.setIamPolicy,run.services.get,run.services.list,resourcemanager.projects.get,resourcemanager.projects.getIamPolicy,resourcemanager.projects.setIamPolicy,serviceusage.services.enable,serviceusage.services.list"
 # 允許 13 在預留新的固定出口 IP 後設定帳單 Label。
 ROLE_PERMISSIONS+=",compute.addresses.setLabels"

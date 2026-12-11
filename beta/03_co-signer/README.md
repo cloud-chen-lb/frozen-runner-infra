@@ -17,8 +17,6 @@ Beta 使用既有 `default` 網路，不建立專用 subnet、外部 MySQL 或�
 | `08_create-vm.sh` | 建立商戶 VM 與固定 IP。 |
 | `09_add-vm-ssh-key.sh` | 設定臨時 SSH 公鑰及限制來源的防火牆。 |
 | `10_remove-vm-ssh-key.sh` | 移除臨時 SSH 公鑰及防火牆規則。 |
-| `11_setup-monitoring-shared.sh` | 確認共用管道並建立監控 namespace。 |
-| `12_setup-merchant-monitoring.sh` | 設定商戶私人健康檢查與告警。 |
 | `99_remove-exec-iam-account-role.sh` | 移除執行帳戶的這個角色 binding。 |
 
 ## 既有 VM
@@ -42,18 +40,7 @@ VM、開機磁碟與固定 IP 的帳單 Label 分別是 `vm`、`storage`、`ip`�
 
 ## 配對後監控
 
-先完成 [共用通知](../01_share-resources/README.md#首次共用通知)。排查方式見 [監控操作手冊](../../docs/co-signer/MonitoringOperations.md#co-signer-健康監控)，指令用本頁路徑。
-
-```bash
-bash beta/03_co-signer/scripts/11_setup-monitoring-shared.sh
-bash beta/03_co-signer/scripts/12_setup-merchant-monitoring.sh echox
-```
-
-`12` 只讀既有 VM 私人 IP，檢查私人 `GET /check` 與 TCP 9999。不開放公網，也不重建 VM。既有且只接 Slack 的相容政策，要加 Telegram 時改執行：
-
-```bash
-bash beta/03_co-signer/scripts/12_setup-merchant-monitoring.sh echox --migrate-telegram
-```
+商戶 VM 配對後，到 [Beta 監控](../04_monitor/README.md) 依編號執行 `12`、`13` 與所需的 `14` 或 `15`。本目錄不建立檢查，也不留轉接腳本。排查方式見 [監控操作手冊](../../docs/co-signer/MonitoringOperations.md#co-signer-健康監控)，指令用 `04_monitor` 的路徑。
 
 ## 清理
 
