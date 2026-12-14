@@ -12,6 +12,9 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 base="$tmp/beta"
 mkdir -p "$tmp/bin" "$tmp/state" "$base/global-env" "$base/03_co-signer/scripts/env" "$base/04_monitor/scripts/env" "$base/04_monitor/scripts/lib"
+mkdir -p "$tmp/cloud-run-functions/telegram-notifier"
+cp "$root/scripts/lib/alert-summary.sh" "$base/04_monitor/scripts/lib/"
+cp "$root/../../cloud-run-functions/telegram-notifier/notifier.js" "$tmp/cloud-run-functions/telegram-notifier/"
 cp "$root/../03_co-signer/scripts/00_env.sh" "$base/03_co-signer/scripts/"
 cp "$root/scripts/00_env.sh" "$root/scripts/12_setup-cosigner-monitoring-shared.sh" "$root/scripts/13_setup-merchant-monitoring.sh" "$base/04_monitor/scripts/"
 cp "$payload" "$root/scripts/lib/alert-policy-patch.sh" "$base/04_monitor/scripts/lib/"
@@ -93,7 +96,7 @@ _monitoring_api_send() {
   printf 'API patch %s\n' "$2" >>"$LOG"
   [[ "${FAIL_PATCH:-}" != yes ]] || { echo 'mock patch error' >&2; return 1; }
   local id="${2%%\?*}"; id="${id##*/}"
-  if [[ "$2" == *alertPolicies* ]]; then jq -e '(has("notificationChannels") | not) and (has("userLabels") | not)' >/dev/null <<<"$3" || return 1; fi
+  if [[ "$2" == *alertPolicies* ]]; then jq -e '(has("documentation") | not) and (has("notificationChannels") | not) and (has("userLabels") | not)' >/dev/null <<<"$3" || return 1; fi
   case "$2" in
     *uptimeCheckConfigs*)
       local mask="${2#*updateMask=}"
@@ -152,6 +155,7 @@ bash "$shared" >/dev/null
 [[ "$(grep -c 'projects add-iam-policy-binding ' "$LOG")" == "$before" ]] || { echo 'existing agent roles unnecessarily rewritten' >&2; exit 1; }
 if FAIL_ON='projects get-iam-policy' bash "$shared" >/dev/null 2>&1; then echo 'IAM query failure ignored' >&2; exit 1; fi
 bash "$entry" alpha >/dev/null
+jq -e '.[0].documentation == {content:"⚠️ 商戶 alpha｜Co-Signer 無法正常存取（health check 失敗）",mimeType:"text/markdown"}' "$STATE/alertPolicies.json" >/dev/null || { echo 'merchant create documentation missing or incorrect' >&2; exit 1; }
 grep -q 'API list uptimeCheckConfigs sample-alpha-cosigner-cosigner-health' "$LOG" || { echo 'uptime list missing server filter' >&2; exit 1; }
 grep -q 'API list alertPolicies sample-alpha-cosigner-health-failure' "$LOG" || { echo 'policy list missing server filter' >&2; exit 1; }
 grep -q 'services list .*--filter=name=projects/test-project/locations/asia-east1/namespaces/sample-cosigner-monitoring/services/sample-alpha-cosigner' "$LOG" || { echo 'service list missing name filter' >&2; exit 1; }
@@ -160,6 +164,7 @@ grep -q 'endpoints create vm .*--service=sample-alpha-cosigner .*--address=10.0.
 grep -q 'firewall-rules create sample-alpha-cosigner-health .*--source-ranges=35.199.192.0/19 --allow=tcp:9999 --target-service-accounts=alpha-cosigner-sa@test-project.iam.gserviceaccount.com' "$LOG"
 jq -e 'length == 1 and (.[0] | has("notificationChannels") | not)' "$STATE/alertPolicies.json" >/dev/null
 SLACK=true bash "$entry" bravo >/dev/null
+jq -e '.[1].documentation == {content:"⚠️ 商戶 bravo｜Co-Signer 無法正常存取（health check 失敗）",mimeType:"text/markdown"}' "$STATE/alertPolicies.json" >/dev/null || { echo 'merchant bravo documentation missing or incorrect' >&2; exit 1; }
 jq -e 'length == 2 and .[1].monitoredResource.labels.service_name == "sample-bravo-cosigner"' "$STATE/uptimeCheckConfigs.json" >/dev/null
 grep -q 'instances describe custom-alpha .*--zone=asia-east1-a' "$LOG"
 grep -q 'instances describe custom-alpha .*--zone=asia-east1-b' "$LOG"

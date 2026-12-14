@@ -2,9 +2,9 @@
 
 從 repo 根目錄執行，放在 Main App 與 Co-Signer 之後。確認 `beta/global-env/env.sh` 已指向 Beta 專案，並填 `scripts/env/env.sh` 裡這一步需要的非機密欄位。不要載入正式站設定，也不要把 token 或 Secret 值寫進檔案。
 
-編號就是往下執行的順序。不需要 Telegram 就跳過 `02`–`06`；不需要 Slack 就跳過 `07`–`08`。Main App 有網址才跑 `09`，再視需要跑 `10` 或 `11`。商戶 VM 配對後才跑 `12` 與 `13`，再視需要跑 `14` 或 `15`。不要為了另一種通知往回重跑已完成的檢查。
+首次佈建依編號順序執行。不需要 Telegram 就跳過 `02`–`06`；不需要 Slack 就跳過 `07`–`08`。Main App 有網址才跑 `09`，再視需要跑 `10` 或 `11`。商戶 VM 配對後才跑 `12` 與 `13`，再視需要跑 `14` 或 `15`。不要為了另一種通知往回重跑已完成的檢查。`16`–`18` 不屬於首次佈建，僅依日常更新需要選用。
 
-**第一次設定 Telegram，直接從 [Telegram 手冊第 0 節](../../docs/monitoring/TelegramMonitoring.md#0-準備-beta-專案與操作權限) 開始。** [Slack 手冊](../../docs/monitoring/SlackMonitoring.md) 只用來參考 Slack App 設定，不執行其正式站部署指令。Beta 的 `02` 建立 Telegram 來源 bucket，並非 API 啟用入口；API 須由管理員另行啟用。
+**第一次設定 Telegram，直接從 [Telegram 手冊第 0 節](../../docs/monitoring/TelegramMonitoring.md#0-準備-beta-專案與操作權限) 開始。** Slack 的 App、管道、收件測試與接線請見 [Beta Slack 手冊](../../docs/monitoring/SlackMonitoring.md)。Beta 的 `02` 建立 Telegram 來源 bucket，並非 API 啟用入口；API 須由管理員另行啟用。
 
 ## 腳本一覽
 
@@ -16,7 +16,7 @@
 | `03_setup-telegram-service-accounts.sh` | 建立共用監控服務帳戶、Pub/Sub 服務代理及 Telegram Secret 容器，不建立金鑰或 Secret 版本。 |
 | `04_setup-telegram-iam.sh` | 在 `02`、`03` 及共用 Docker 儲存庫備妥後設定資源與專案 IAM。 |
 | `05_get-telegram-chat-id.sh` | 在互動終端輸入 Bot Token，查詢群組 Chat ID 供 `06` 使用。 |
-| `06_deploy-telegram-notifier.sh` | 建置部署 Telegram 通知並接線，保留來源物件及映像。 |
+| `06_deploy-telegram-notifier.sh` | 首次建立或補齊 Telegram 接線並部署。接線已存在且只改程式時，改走「更新監控」。 |
 | `07_setup-slack-monitoring.sh` | 首次建立共用 Slack 通知管道。 |
 | `08_test-slack-monitoring.sh` | 互動驗證既有 Slack 管道，建立並清理臨時測試政策。 |
 | `09_setup-main-app-monitoring.sh` | 建立或更新 Main App 的 Uptime Check 與告警政策，不接管道。 |
@@ -26,6 +26,9 @@
 | `13_setup-merchant-monitoring.sh` | 設定指定商戶的防火牆、私人健康檢查與告警，不接管道。 |
 | `14_attach-slack-to-merchant.sh` | 只把 Slack 管道附加到該商戶告警。 |
 | `15_attach-telegram-to-merchant.sh` | 只把 Telegram 管道附加到該商戶告警。 |
+| `16_get-alert-policy-id.sh` | 只查詢既有告警政策 ID。 |
+| `17_update-slack-alert-documentation.sh` | 只更新指定既有告警政策的說明。 |
+| `18_update-telegram-notifier.sh` | 建置並部署既有 Telegram notifier 映像，把流量切到新 revision，不改接線。 |
 | `99_remove-exec-iam-account-role.sh` | 只撤銷本目錄授予執行者的部署角色、網路附加角色、指定 bucket 條件、指定儲存庫下載授權與監控帳戶使用權。 |
 
 ## 首次設定
@@ -45,8 +48,9 @@ Slack 前置作業由管理員依實際專案授權，不由腳本新增操作�
 - `07` 需要 Bash、`gcloud`、`jq`、`curl` 與互動式終端；目前啟用的 gcloud 帳戶必須等於 `EXEC_IAM_ACCOUNT`，並具目標專案讀取及 Monitoring 通知管道列出、讀取與建立權限。首次建立時依提示在可信任的終端輸入 Slack Bot User OAuth Token，輸入不回顯；不要寫入設定檔、指令或聊天。符合的既有管道不要求重新輸入 Token。
 - 選用 `08` 需要專案讀取、Monitoring 通知管道列出、時間序列查詢，以及臨時告警政策建立和刪除權限；近期 20 分鐘 Cloud SQL 日誌計數須有正值。它會建立並清理臨時政策，不修改既有管道或正式政策。
 - `09`、`12`、`13` 不查詢通知管道。`10`、`11`、`14`、`15` 接上管道時才會列出管道。
+- `09`、`13` 建立新政策時需要本機 Node.js 22，不需執行 `npm install`。新政策預設帶有告警摘要，無論是否接上 Slack；更新既有政策時保留既有說明。
 
-- 如需 Slack，依 Slack 手冊準備 App 與授權，在 `scripts/env/env.sh` 的 `MONITORING_SLACK_CHANNEL_NAME` 填實際 `#頻道`。以互動終端執行 `bash beta/04_monitor/scripts/07_setup-slack-monitoring.sh` 建立或核對管道；可選擇執行 `bash beta/04_monitor/scripts/08_test-slack-monitoring.sh` 驗收。建立結果不明或清理失敗時先人工查核，不直接重跑。
+- 如需 Slack，依 Slack 手冊準備 App 與授權；在 `scripts/env/env.sh` 填入含開頭 `#` 的實際頻道名稱，例如 `MONITORING_SLACK_CHANNEL_NAME='#beta-alerts'`。以互動終端執行 `bash beta/04_monitor/scripts/07_setup-slack-monitoring.sh` 建立或核對管道；可選擇執行 `bash beta/04_monitor/scripts/08_test-slack-monitoring.sh` 驗收。建立結果不明或清理失敗時先人工查核，不直接重跑。
 - 如需 Telegram，依上述手冊完成 `05` 查詢與 `06` 部署。只需要一種通知就只執行對應接上指令。Uptime Check、告警政策及通知管道不能加 `${PROJECT_NAME}=${資源類型}` Label。
 
 Main App 有網址後：
@@ -73,6 +77,63 @@ bash beta/04_monitor/scripts/15_attach-telegram-to-merchant.sh echox
 Telegram topic 更名不會自動遷移既有、無法更換 topic 的 push subscription；先由管理員確認處置方式。
 
 失敗時先看腳本印出的缺項或已建立資源，不要假設回滾；建立結果不明或清理失敗時不要直接重跑。
+
+## 更新監控
+
+首次建立監控仍走上面的 `01` 到 `15`。這裡只寫已經有監控之後，要更新時怎麼做。不要為了改文案或換 notifier 程式去重跑 `09` 或 `13`，那兩支會改檢查條件。
+
+由具備各步驟既有權限的維運人員，確認 `beta/global-env/env.sh` 指向 Beta 專案後，從儲存庫根目錄執行。Slack 與 Telegram 分開更新，不必執行全部三支腳本。
+
+### 更新 Slack 告警文案
+
+僅需更改既有政策的文案或補上舊政策缺少的摘要時使用 `17`；本機需有 Node.js 22，不需執行 `npm install`。
+
+按目標選一條指令，將 `echox` 換成目標商戶代號。`17` 自動精確查詢政策 ID，需要列出、讀取及更新告警政策的權限；多筆政策逐筆執行。查無、同名多筆或查詢失敗時會停止，不讀取或更新政策。
+
+```bash
+bash beta/04_monitor/scripts/17_update-slack-alert-documentation.sh main-app
+bash beta/04_monitor/scripts/17_update-slack-alert-documentation.sh co-signer echox
+```
+
+`16` 可選擇單獨執行以唯讀查詢 ID：
+
+```bash
+bash beta/04_monitor/scripts/16_get-alert-policy-id.sh main-app
+bash beta/04_monitor/scripts/16_get-alert-policy-id.sh co-signer echox
+```
+
+已確認目標 Beta 政策 ID 時，也可使用原有手動格式：在 `17` 的服務類型前加入 `POLICY_ID`，例如 `bash beta/04_monitor/scripts/17_update-slack-alert-documentation.sh 'POLICY_ID' main-app`；此路徑不列出政策。
+
+成功後不用貼文或改設定。如果政策原本就有送 Slack，下一筆符合原通知條件的告警才會帶上摘要；更新共用政策說明不會補接線或發測試訊息。不重跑 `09` 或 `13`，也不用為 Slack 更新執行 `18`。若寫入失敗就停止；結果不明時先查該政策說明再決定，不直接重跑。
+
+### 更新 Telegram notifier
+
+Telegram notifier 原始碼位於 `cloud-run-functions/telegram-notifier/`；修改程式後使用下列流程部署至 Beta。
+
+如果 Beta 告警原本就能送到 Telegram，由具備既有 Cloud Build、映像寫入、Cloud Run 更新及使用既有監控服務帳戶權限的維運人員直接執行 `18`，不用先查政策 ID 或跑 `17`：
+
+```bash
+bash beta/04_monitor/scripts/18_update-telegram-notifier.sh
+```
+
+`18` 會建置新映像、建立 revision，再把 100% 流量切到該 revision。**成功後不用手動切流量、不用重跑 `06`，也不用改任何通知設定。** 下一筆原本就會送往 Telegram 的 Beta 告警，會用新版格式送到原本的群組。更新本身不會發測試訊息，也不會重送舊告警。
+
+`18` 不會補齊缺少的接線，也不改 IAM、Secret、Pub/Sub、通知管道或告警政策。Slack 文案不會跟著更新。建置會留下來源物件、日誌和映像，可能收費；指定的 staging bucket 不存在時，Cloud Build 會建立它。
+
+如果流量沒切成或結果不明，先查目前 revision 與流量再決定，不要直接重跑 `18`。流量切換失敗時終端機會印出新 revision 名稱。
+
+要退回舊版，把 `OLD_REVISION` 換成 `18` 一開始印出的流量資訊中、更新前正在收流量的已知良好 revision，再執行下面指令。這不會重建映像，也不會自動回滾。
+
+```bash
+set -euo pipefail
+source beta/04_monitor/scripts/00_env.sh
+project="$GOOGLE_PROJECT_ID"
+region="$GOOGLE_PROJECT_REGION"
+service="${PROJECT_NAME}-telegram-notifier"
+OLD_REVISION='貼上舊 revision 名稱'
+# 把 100% 流量指回已知良好的舊 revision，不改映像或接線。
+gcloud run services update-traffic "$service" --project="$project" --region="$region" --to-revisions="${OLD_REVISION}=100"
+```
 
 ## 撤銷執行者權限
 

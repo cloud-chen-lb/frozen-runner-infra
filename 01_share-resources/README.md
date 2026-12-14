@@ -39,7 +39,7 @@ bash 01_share-resources/scripts/04_create-private-services-access.sh
    bash 01_share-resources/scripts/02_enable-apis.sh
    ```
 
-2. API 啟用後，由具備自訂角色及專案 IAM 綁定管理權限的授權管理員執行 `01_setup-exec-iam-account-role.sh`，更新並綁定 `EXEC_IAM_ACCOUNT` 的角色；即使先前已執行過舊版 `01` 也須更新。另由執行者依 [Slack 手冊](../docs/monitoring/SlackMonitoring.md)，設定 `MONITORING_SLACK_CHANNEL_NAME`，再以 `bash 01_share-resources/scripts/06_setup-slack-monitoring.sh` 首次建立管道。取得測試授權及必要權限後，執行 `bash 01_share-resources/scripts/07_test-slack-monitoring.sh`，確認 Slack 收件及臨時政策清理成功，再將輸出的完整管道資源名稱填入 `scripts/env/env.sh` 的 `MONITORING_SLACK_CHANNEL`。不用授權 Google Cloud Monitoring 的 Slack App；不要把 Bot Token 填入設定檔。管道已建立時不要重跑 `06`。
+2. API 啟用後，由具備自訂角色及專案 IAM 綁定管理權限的授權管理員執行 `01_setup-exec-iam-account-role.sh`，更新並綁定 `EXEC_IAM_ACCOUNT` 的角色；即使先前已執行過舊版 `01` 也須更新。Slack App 設定可參考 [Slack 手冊第 1 節](../docs/monitoring/SlackMonitoring.md#1-建立-slack-app-並取得-token)，不要執行該手冊的 Beta 指令。由執行者將 `MONITORING_SLACK_CHANNEL_NAME` 填為含開頭 `#` 的實際頻道名稱，例如 `MONITORING_SLACK_CHANNEL_NAME='#ops-alerts'`，再以 `bash 01_share-resources/scripts/06_setup-slack-monitoring.sh` 首次建立管道。取得測試授權及必要權限後，執行 `bash 01_share-resources/scripts/07_test-slack-monitoring.sh`，確認 Slack 收件及臨時政策清理成功，再將輸出的完整管道資源名稱填入 `scripts/env/env.sh` 的 `MONITORING_SLACK_CHANNEL`。不用授權 Google Cloud Monitoring 的 Slack App；不要把 Bot Token 填入設定檔。管道已建立時不要重跑 `06`。
 3. 依 [Telegram 手冊](../docs/monitoring/TelegramMonitoring.md) 完成 Bot、Secret 固定版本及有效 IAM 預檢。設定 `scripts/env/env.sh` 的 `MONITORING_TELEGRAM_TOPIC`、`TELEGRAM_CHAT_ID`、`TELEGRAM_TOKEN_SECRET`、`TELEGRAM_TOKEN_SECRET_VERSION`；`MONITORING_TELEGRAM_CHANNEL` 初次留空。確認前置條件後執行：
 
    ```bash

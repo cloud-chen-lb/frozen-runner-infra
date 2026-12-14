@@ -26,7 +26,7 @@ NAT_NAME="${PROJECT_NAME}-main-app-nat"
 # 共用監控通知設定：Telegram Bot Token 由 Secret Manager 提供；Slack 06 互動輸入 Token，07 不需要 Token。
 # 已驗證後填 projects/專案ID或編號/notificationChannels/數字；24、商戶 12 等使用。留空無法接上 Slack，改值會變更目標；這是資源名稱，非 token。
 MONITORING_SLACK_CHANNEL="projects/frozen-runner-production/notificationChannels/2736037223606780792"
-# 首次建立及測試前填 Slack 頻道名稱，可加 #；06 與 07 使用。留空或改名會使查找失敗；不是 token。
+# 首次建立及測試前填含開頭 # 的 Slack 頻道名稱，例如 '#ops-alerts'；06 與 07 使用。留空或改名會使查找失敗；不是 token。
 MONITORING_SLACK_CHANNEL_NAME="frozen-runner-alerts"
 # 首次佈建前填 projects/專案ID/topics/主題，供 05 首次建立使用；24 與 Co-Signer 監控執行前會核對既有主題，留空或不符則停止。只修改此設定不會改變線上資源；這是資源名稱，非 token。
 MONITORING_TELEGRAM_TOPIC=""

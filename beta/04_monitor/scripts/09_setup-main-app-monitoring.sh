@@ -7,6 +7,7 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/00_env.sh"
 source "${SCRIPT_DIR}/lib/monitoring-api.sh"
 source "${SCRIPT_DIR}/lib/alert-policy-patch.sh"
+source "${SCRIPT_DIR}/lib/alert-summary.sh"
 project="$GOOGLE_PROJECT_ID"
 host="${MAIN_APP_MONITORING_URL#https://}"
 host="${host%%/*}"
@@ -35,6 +36,9 @@ condition_index="$(jq -er --arg name "$policy_name" --arg check "$existing_check
     .value.displayName == $name or
     $candidate
   ) | .key] | if length > 1 then error("ambiguous managed condition") else .[0] // -1 end' <<<"$policy")"
+if [[ "$(jq 'length' <<<"$policies")" == 0 ]]; then
+  summary="$(alert_summary main-app)"
+fi
 if [[ "$(jq 'length' <<<"$checks")" == 0 ]]; then
   # 建立公開 HTTPS 健康檢查，會產生週期性請求及可能的監控費用。
   check="$(gcloud monitoring uptime create "$check_name" --project="$project" --resource-type=uptime-url --resource-labels="host=$host,project_id=$project" --protocol=https --path=/api/health --request-method=get --status-codes=200 --period=5 --timeout=10 --format='value(name)')"
@@ -50,6 +54,8 @@ trap 'rm -f "$payload"' EXIT
 jq -n --arg name "$policy_name" --arg project "$project" --arg check "$check_id" '
   {displayName:$name,enabled:true,combiner:"OR",alertStrategy:{notificationPrompts:["OPENED"]},conditions:[{displayName:$name,conditionThreshold:{filter:("resource.type=\"uptime_url\" AND resource.label.project_id=\""+$project+"\" AND metric.type=\"monitoring.googleapis.com/uptime_check/check_passed\" AND metric.label.check_id=\""+$check+"\""),aggregations:[{alignmentPeriod:"300s",perSeriesAligner:"ALIGN_NEXT_OLDER",crossSeriesReducer:"REDUCE_COUNT_FALSE",groupByFields:["resource.label.project_id","resource.label.host"]}],comparison:"COMPARISON_GT",thresholdValue:1,duration:"300s",evaluationMissingData:"EVALUATION_MISSING_DATA_NO_OP",trigger:{count:1}}}]}' >"$payload"
 if [[ "$(jq 'length' <<<"$policies")" == 0 ]]; then
+  jq --arg summary "$summary" '.documentation = {content:$summary,mimeType:"text/markdown"}' "$payload" >"${payload}.new"
+  mv "${payload}.new" "$payload"
   # 建立此專案的告警政策；異常時可能傳送通知。
   gcloud monitoring policies create --project="$project" --policy-from-file="$payload" >/dev/null
 else

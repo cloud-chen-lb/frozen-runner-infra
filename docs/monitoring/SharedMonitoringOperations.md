@@ -55,7 +55,7 @@ Main App 與各商戶 Co-Signer 共用 Slack 和 Telegram 通知，但各有自�
 
 ### 2. 設定 Slack 通知管道（共用一次）
 
-1. 在公司 Slack 沿用或建立核准的告警頻道，記下頻道名稱。
+1. 在公司 Slack 沿用或建立核准的告警頻道，記下含開頭 `#` 的頻道名稱，例如 `#ops-alerts`。
 2. 在目標 GCP 專案開啟 **Monitoring → Alerting → Edit notification channels → Slack → Add New**。由工作區管理員授權 Google Cloud Monitoring，填入頻道名稱及顯示名稱（如 `frozen-runner-slack`）。私人頻道要先邀請 `@Google Cloud Monitoring` 加入。送出測試通知，確認頻道收到後儲存。不需要 Slack token 或 webhook。
 3. 查出管道的完整資源名稱，填入 `01_share-resources/scripts/env/env.sh` 的 `MONITORING_SLACK_CHANNEL`。若同名管道不只一筆，先在 Console 確認，不要任選。
 

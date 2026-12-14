@@ -38,10 +38,10 @@ telegram_push_deploy() {
   image_digest="$(
     archive="$(mktemp -d)" || exit 1
     trap 'rm -rf "$archive"' EXIT
-    tar -czf "$archive/source.tgz" -C "${SCRIPT_DIR}/../functions/telegram-notifier" package.json package-lock.json index.js notifier.js Dockerfile || exit 1
+    tar -czf "$archive/source.tgz" -C "${SCRIPT_DIR}/../../../cloud-run-functions/telegram-notifier" package.json package-lock.json index.js notifier.js Dockerfile || exit 1
     image_tag="${build_image}:$(basename "$archive" | tr '[:upper:]' '[:lower:]')"
     # 提交本機封存至指定 staging bucket，使用監控身分建置及寫入日誌，可能產生費用。
-    build_result="$(gcloud builds submit "$archive/source.tgz" --project="$project" --region="$region" --gcs-source-staging-dir="gs://$build_bucket/telegram-source" --config="${SCRIPT_DIR}/../functions/telegram-notifier/cloudbuild.yaml" --service-account="projects/$project/serviceAccounts/$sa" --substitutions="_IMAGE=$image_tag" --suppress-logs --format=json)" || exit 1
+    build_result="$(gcloud builds submit "$archive/source.tgz" --project="$project" --region="$region" --gcs-source-staging-dir="gs://$build_bucket/telegram-source" --config="${SCRIPT_DIR}/../../../cloud-run-functions/telegram-notifier/cloudbuild.yaml" --service-account="projects/$project/serviceAccounts/$sa" --substitutions="_IMAGE=$image_tag" --suppress-logs --format=json)" || exit 1
     jq -er --arg image "$image_tag" '[.results.images[]? | select(.name == $image) | .digest | select(type == "string" and test("^sha256:[0-9a-f]{64}$"))] | if length == 1 then .[0] else error("invalid image digest") end' <<<"$build_result" || exit 1
   )" || return 1
   # 列出目標 topic 的名稱；查詢失敗停止，不修改資源。

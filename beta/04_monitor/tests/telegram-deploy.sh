@@ -6,8 +6,8 @@ trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/bin" "$tmp/beta/global-env" "$tmp/beta/04_monitor/scripts/lib" "$tmp/beta/04_monitor/scripts/env"
 cp "$root/scripts/06_deploy-telegram-notifier.sh" "$tmp/beta/04_monitor/scripts/"
 [[ ! -f "$root/scripts/lib/telegram-build-resources.sh" ]] || cp "$root/scripts/lib/telegram-build-resources.sh" "$tmp/beta/04_monitor/scripts/lib/"
-mkdir -p "$tmp/beta/04_monitor/functions/telegram-notifier"
-for f in package.json package-lock.json index.js notifier.js Dockerfile cloudbuild.yaml secret.txt; do printf "%s\n" "$f" >"$tmp/beta/04_monitor/functions/telegram-notifier/$f"; done
+mkdir -p "$tmp/cloud-run-functions/telegram-notifier"
+for f in package.json package-lock.json index.js notifier.js Dockerfile cloudbuild.yaml secret.txt; do printf "%s\n" "$f" >"$tmp/cloud-run-functions/telegram-notifier/$f"; done
 cp "$root/scripts/lib/telegram-push-deploy.sh" "$tmp/beta/04_monitor/scripts/lib/"
 cp "$root/scripts/00_env.sh" "$tmp/beta/04_monitor/scripts/"
 cat >"$tmp/beta/global-env/env.sh" <<'ENV'

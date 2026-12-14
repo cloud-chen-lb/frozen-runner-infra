@@ -17,6 +17,7 @@ source "$merchant_env"
 source "${MONITOR_DIR}/00_env.sh" --project-loaded
 source "${MONITOR_DIR}/lib/monitoring-api.sh"
 source "${MONITOR_DIR}/lib/alert-policy-patch.sh"
+source "${MONITOR_DIR}/lib/alert-summary.sh"
 project="$GOOGLE_PROJECT_ID"
 region="$GOOGLE_PROJECT_REGION"
 vm="${VM_NAME_OVERRIDE:-${PROJECT_NAME}-${merchant}-cosigner}"
@@ -50,6 +51,9 @@ checks="$(monitoring_api_list "$project" uptimeCheckConfigs "$check_display")"
 policies="$(monitoring_api_list "$project" alertPolicies "$policy_display")"
 checks="$(jq -ce --arg name "$check_display" '[.[] | select(.displayName == $name)] | if length <= 1 then . else error("duplicate uptime check") end' <<<"$checks")"
 policies="$(jq -ce --arg name "$policy_display" '[.[] | select(.displayName == $name)] | if length <= 1 then . else error("duplicate alert policy") end' <<<"$policies")"
+if [[ "$(jq length <<<"$policies")" == 0 ]]; then
+  summary="$(alert_summary co-signer "$merchant")"
+fi
 uptime_payload="$(bash "${MONITOR_DIR}/lib/monitoring-payloads.sh" uptime "$project" "$region" "$namespace" "$service")"
 if grep -Fxq "$firewall" <<<"$firewalls"; then
   # 更新既有防火牆必要欄位；不刪除規則或修改其他規則。
@@ -88,6 +92,7 @@ check_id="${check_name##*/}"
 [[ "$check_id" =~ ^[A-Za-z0-9_-]+$ ]] || { printf 'Invalid uptime check ID\n' >&2; exit 1; }
 policy_payload="$(bash "${MONITOR_DIR}/lib/monitoring-payloads.sh" alert "$project" "${PROJECT_NAME}-${merchant}" "$check_id" "$region" "$namespace" "$service")"
 if [[ "$(jq length <<<"$policies")" == 0 ]]; then
+  policy_payload="$(jq -c --arg summary "$summary" '.documentation = {content:$summary,mimeType:"text/markdown"}' <<<"$policy_payload")"
   # 建立商戶專屬健康檢查告警條件。
   monitoring_api_request POST "$project" alertPolicies "$policy_payload" >/dev/null
 else

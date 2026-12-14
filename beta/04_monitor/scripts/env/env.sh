@@ -4,8 +4,8 @@
 # 沒有預設收件處；部署 Telegram 通知時填實際目的地。
 TELEGRAM_CHAT_ID="-5422728974"
 # 核准的 Beta Slack 頻道名稱及 Telegram chat 識別碼。
-# 沒有預設收件處；部署 Slack 通知時填實際目的地。
-MONITORING_SLACK_CHANNEL_NAME=""
+# 沒有預設收件處；部署 Slack 通知時填含開頭 # 的頻道名稱，例如 '#beta-alerts'。
+MONITORING_SLACK_CHANNEL_NAME="#frozen-runner-alerts"
 # 預設名稱：${PROJECT_NAME}-alert-topic-telegram
 MONITORING_TELEGRAM_TOPIC=""
 # 預設名稱：${PROJECT_NAME}-alert-channel-telegram

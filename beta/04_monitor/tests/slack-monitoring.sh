@@ -21,7 +21,13 @@ case "$*" in
   'auth list '*) [[ "${AUTH_FAIL:-no}" == no ]] || exit 1; printf '%s\n' "${ACCOUNT:-approved@example.com}" ;;
   'auth print-access-token'*) echo fake-access ;;
   'projects describe '*) echo 123456 ;;
-  'beta monitoring channels list '*) printf '%s\n' '[{"name":"projects/test-project/notificationChannels/71","displayName":"sample-alert-channel-slack","enabled":true,"labels":{"channel_name":"alerts"}},{"name":"projects/test-project/notificationChannels/72","displayName":"custom-slack","enabled":true,"labels":{"channel_name":"alerts"}}]' ;;
+  'beta monitoring channels list --project=test-project --format=json(name,displayName,type,enabled,labels.channel_name)')
+    [[ "${LIST_FAIL:-no}" != yes ]] || exit 1
+    default_channels='[{"name":"projects/test-project/notificationChannels/94","type":"slack","displayName":"other-slack","enabled":true,"labels":{"channel_name":"other-alerts"}}]'
+    printf '%s\n' "${CHANNELS-$default_channels}" ;;
+  'beta monitoring channels describe projects/test-project/notificationChannels/71 --project=test-project --format=json(name,displayName,type,enabled,labels.channel_name)')
+    printf '{"name":"projects/test-project/notificationChannels/71","type":"slack","enabled":true,"displayName":"%s","labels":{"channel_name":"alerts"}}\n' "${MONITORING_SLACK_CHANNEL_DISPLAY_NAME:-sample-alert-channel-slack}" ;;
+  'beta monitoring channels list --project=test-project --billing-project=test-project --type=slack '*) printf '%s\n' '[{"name":"projects/test-project/notificationChannels/71","displayName":"sample-alert-channel-slack","enabled":true,"labels":{"channel_name":"alerts"}},{"name":"projects/test-project/notificationChannels/72","displayName":"custom-slack","enabled":true,"labels":{"channel_name":"alerts"}}]' ;;
   'monitoring policies create '*) echo projects/test-project/alertPolicies/123 ;;
 esac
 MOCK
@@ -30,16 +36,11 @@ cat >"$tmp/bin/curl" <<'MOCK'
 if [[ "$*" == *'--request POST'* ]]; then
   jq -c '{displayName,type,channel:.labels.channel_name}' >"$POST"
   printf '{"name":"projects/test-project/notificationChannels/71"}\n201\n'
-elif [[ "$*" == *'/71?'* ]]; then
-  printf '{"name":"projects/test-project/notificationChannels/71","type":"slack","enabled":true,"displayName":"%s","labels":{"channel_name":"alerts"}}\n200\n' "${MONITORING_SLACK_CHANNEL_DISPLAY_NAME:-sample-alert-channel-slack}"
-elif [[ "${CURL_FAIL:-no}" == yes ]]; then
-  exit 1
-elif [[ "${EXISTING:-no}" == yes ]]; then
-  if [[ -n "${CHANNEL_PAGE:-}" ]]; then printf '%s\n200\n' "$CHANNEL_PAGE"; else
-    printf '{"notificationChannels":[{"name":"projects/test-project/notificationChannels/71","type":"slack","enabled":true,"displayName":"sample-alert-channel-slack","labels":{"channel_name":"alerts"}}]}\n200\n'
-  fi
+elif [[ "$*" == *'labels%2Fchannel_name'* ]]; then
+  # 模擬已在 Beta 重現的欄位遮罩錯誤。
+  printf '{"error":{"status":"INVALID_ARGUMENT"}}\n400\n'
 else
-  printf '{"notificationChannels":[]}\n200\n'
+  exit 1
 fi
 MOCK
 chmod +x "$tmp/bin/gcloud" "$tmp/bin/curl"
@@ -80,19 +81,19 @@ for display in ('sample-alert-channel-slack', 'custom-slack'):
     assert '/notificationChannels/' + ('71' if display.startswith('sample') else '72') in out, out
     assert 'monitoring policies delete projects/test-project/alertPolicies/123' in open(os.environ['LOG']).read()
 os.unlink(os.environ['POST'])
-code, out = run('07_setup-slack-monitoring.sh', {'EXISTING':'yes'})
-assert code == 0 and '/notificationChannels/71' in out and 'OAuth Token' not in out, out
 unnamed = {'name':'projects/test-project/notificationChannels/99', 'type':'email', 'enabled':True}
 intended = {'name':'projects/test-project/notificationChannels/71', 'type':'slack', 'enabled':True, 'displayName':'sample-alert-channel-slack', 'labels':{'channel_name':'alerts'}}
-def run_page(record):
-    return run('07_setup-slack-monitoring.sh', {'EXISTING':'yes', 'CHANNEL_PAGE':json.dumps({'notificationChannels':[record, intended]})})
-code, out = run_page(unnamed)
+def run_list(*records):
+    return run('07_setup-slack-monitoring.sh', {'CHANNELS':json.dumps(records)})
+code, out = run_list(unnamed, intended)
 assert code == 0 and '/notificationChannels/71' in out and 'OAuth Token' not in out, out
 for invalid in (None, 42):
-    code, out = run_page(dict(unnamed, displayName=invalid))
+    code, out = run_list(dict(unnamed, displayName=invalid), intended)
     assert code != 0 and not os.path.exists(os.environ['POST']), out
-code, out = run('07_setup-slack-monitoring.sh', {'CURL_FAIL':'yes'})
-assert code != 0 and not os.path.exists(os.environ['POST']), out
+code, out = run_list(dict(unnamed, displayName=intended['displayName']))
+assert code != 0 and '[y/N]' not in out and not os.path.exists(os.environ['POST']), out
+code, out = run('07_setup-slack-monitoring.sh', {'LIST_FAIL':'yes'})
+assert code != 0 and '[y/N]' not in out and not os.path.exists(os.environ['POST']), out
 for extra in ({'ACCOUNT':'wrong@example.com'}, {'AUTH_FAIL':'yes'}, {'ACCOUNT':' '}):
     code, out = run('07_setup-slack-monitoring.sh', extra)
     assert code != 0 and not os.path.exists(os.environ['POST']), out

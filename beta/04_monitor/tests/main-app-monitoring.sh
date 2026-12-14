@@ -4,6 +4,9 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/bin" "$tmp/beta/global-env" "$tmp/beta/04_monitor/scripts/env" "$tmp/beta/04_monitor/scripts/lib"
+mkdir -p "$tmp/cloud-run-functions/telegram-notifier"
+cp "$root/scripts/lib/alert-summary.sh" "$tmp/beta/04_monitor/scripts/lib/"
+cp "$root/../../cloud-run-functions/telegram-notifier/notifier.js" "$tmp/cloud-run-functions/telegram-notifier/"
 cp "$root/scripts/lib/monitoring-api.sh" "$tmp/beta/04_monitor/scripts/lib/"
 [[ ! -f "$root/scripts/lib/alert-policy-patch.sh" ]] || cp "$root/scripts/lib/alert-policy-patch.sh" "$tmp/beta/04_monitor/scripts/lib/"
 cp "$root/scripts/00_env.sh" "$root/scripts/09_setup-main-app-monitoring.sh" "$tmp/beta/04_monitor/scripts/"
@@ -65,12 +68,13 @@ export PATH="$tmp/bin:$PATH" LOG="$tmp/log" PAYLOAD="$tmp/payload" UPTIME_PAYLOA
 entry="$tmp/beta/04_monitor/scripts/09_setup-main-app-monitoring.sh"
 run() { : >"$LOG"; bash "$entry" >/dev/null; }
 run
+jq -e '.documentation == {content:"⚠️ Frozen Runner｜主應用程式無法正常存取（health check 失敗）",mimeType:"text/markdown"}' "$PAYLOAD" >/dev/null || { echo 'create documentation missing or incorrect' >&2; exit 1; }
 grep -q 'uptime create .*--resource-type=uptime-url.*--protocol=https.*--path=/api/health.*--request-method=get.*--status-codes=200.*--period=5.*--timeout=10' "$LOG"
 jq -e '.displayName == "Health, Beta" and (has("notificationChannels") | not) and (has("userLabels") | not) and .alertStrategy.notificationPrompts == ["OPENED"] and .conditions[0].conditionThreshold.duration == "300s" and (.conditions[0].conditionThreshold.filter | contains("check-1"))' "$PAYLOAD" >/dev/null || { echo 'create payload unexpectedly includes channels or labels' >&2; exit 1; }
 export EXISTS=yes
 run
 grep -Eq 'alertPolicies/policy-1\?updateMask=conditions,alertStrategy\.notificationPrompts([[:space:]]|$)' "$LOG"
-jq -e '(has("notificationChannels") | not) and (has("userLabels") | not) and .conditions[0].name == "projects/test-project/alertPolicies/policy-1/conditions/condition-1" and .conditions[1].name == "projects/test-project/alertPolicies/policy-1/conditions/other"' "$PAYLOAD" >/dev/null
+jq -e '(has("documentation") | not) and (has("notificationChannels") | not) and (has("userLabels") | not) and .conditions[0].name == "projects/test-project/alertPolicies/policy-1/conditions/condition-1" and .conditions[1].name == "projects/test-project/alertPolicies/policy-1/conditions/other"' "$PAYLOAD" >/dev/null
 grep -q 'uptime update .*--set-status-codes=200' "$LOG"
 if grep -q 'monitoring channels' "$LOG"; then echo 'unexpected monitoring channels call' >&2; exit 1; fi
 SCENARIO=renamed run

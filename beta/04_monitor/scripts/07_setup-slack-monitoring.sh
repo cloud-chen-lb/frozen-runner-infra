@@ -23,47 +23,26 @@ active_account="$(gcloud auth list --filter=status:ACTIVE --format='value(accoun
 if ! project_number="$(CLOUDSDK_CORE_DISABLE_FILE_LOGGING=true CLOUDSDK_CORE_LOG_HTTP=false gcloud projects describe "$project" --project="$project" --format='value(projectNumber)' 2>/dev/null)" || [[ ! "$project_number" =~ ^[0-9]+$ ]]; then
   printf '無法確認目標專案，未建立管道。\n' >&2; exit 1
 fi
-# 取得目前執行身分的短期存取權杖，不變更資源或輸出權杖。
-access_token="$(CLOUDSDK_CORE_DISABLE_FILE_LOGGING=true CLOUDSDK_CORE_LOG_HTTP=false gcloud auth print-access-token 2>/dev/null)" || { printf '驗證失敗。\n' >&2; exit 1; }
-[[ "$access_token" =~ ^[A-Za-z0-9._~+/-]+=*$ ]] || { unset access_token; printf '驗證失敗。\n' >&2; exit 1; }
 base="https://monitoring.googleapis.com/v3/projects/${project}/notificationChannels"
-# 標頭透過獨立管線，請求內容透過 stdin；不輸出伺服器錯誤內容。
-request() {
-  local method="$1" url="$2" response status
-  response="$(curl -q --silent --globoff --proto '=https' --max-redirs 0 --request "$method" --header @/dev/fd/3 --header 'Content-Type: application/json' --write-out $'\n%{http_code}' "$url" 3< <(printf 'Authorization: Bearer %s\n' "$access_token") 2>/dev/null)" || return 1
-  status="${response##*$'\n'}"
-  [[ "$status" == 200 || ( "$method" == POST && "$status" == 201 ) ]] || return 1
-  printf '%s\n' "${response%$'\n'*}"
-}
+export CLOUDSDK_CORE_DISABLE_FILE_LOGGING=true CLOUDSDK_CORE_LOG_HTTP=false
+channel_format='json(name,displayName,type,enabled,labels.channel_name)'
 # 僅以限定欄位讀回單一管道，核對名稱、專案、類型、啟用狀態及目的地。
 verify_channel() {
-  local name="$1" id fields
+  local name="$1" fields
   [[ "$name" =~ ^projects/([^/]+)/notificationChannels/([0-9]+)$ ]] || return 1
   [[ "${BASH_REMATCH[1]}" == "$project" || "${BASH_REMATCH[1]}" == "$project_number" ]] || return 1
-  id="${BASH_REMATCH[2]}"
-  fields="$(request GET "${base}/${id}?fields=name%2Ctype%2Cenabled%2CdisplayName%2Clabels%2Fchannel_name")" || return 1
+  # 唯讀核對指定管道，只輸出比對用欄位，不輸出憑證。
+  fields="$(gcloud beta monitoring channels describe "$name" --project="$project" --format="$channel_format")" || return 1
   jq -e --arg name "$name" --arg display "$display" --arg channel "${channel#\#}" '.name == $name and .type == "slack" and .enabled == true and .displayName == $display and (.labels.channel_name | type == "string" and ltrimstr("#") == $channel)' >/dev/null 2>&1 <<<"$fields"
 }
-# 對所有類型分頁唯讀查詢限定欄位，避免其他類型同名與 Slack 同頻道漂移。
-token='' seen='[]' count=0 matches='[]'
-while :; do
-  count=$((count + 1)); (( count <= 1000 )) || { printf '查詢分頁過多，停止。\n' >&2; exit 1; }
-  url="${base}?pageSize=100&fields=nextPageToken%2CnotificationChannels%28name%2Ctype%2Cenabled%2CdisplayName%2Clabels%2Fchannel_name%29"
-  if [[ -n "$token" ]]; then encoded="$(printf '%s' "$token" | jq -sRr @uri)" || exit 1; url+="&pageToken=${encoded}"; fi
-  page="$(request GET "$url")" || { printf '查詢失敗，未建立管道。\n' >&2; exit 1; }
-  jq -e 'type == "object" and ((has("nextPageToken") | not) or (.nextPageToken | type == "string")) and ((has("notificationChannels") | not) or (.notificationChannels | type == "array" and all(.[]; type == "object" and (.name | type == "string") and (.type | type == "string") and ((has("displayName") | not) or (.displayName | type == "string")) and (.enabled | type == "boolean") and (if .type == "slack" then (.labels.channel_name | type == "string") else true end))))' >/dev/null 2>&1 <<<"$page" || { printf '查詢結果無效，未建立管道。\n' >&2; exit 1; }
-  matches="$(printf '%s\n%s\n' "$matches" "$page" | jq -sc --arg display "$display" --arg channel "${channel#\#}" '.[0] + [.[1].notificationChannels[]? | select(.displayName == $display or (.type == "slack" and (.labels.channel_name | ltrimstr("#")) == $channel)) | .name]')" || exit 1
-  next="$(jq -r '.nextPageToken // ""' <<<"$page")" || exit 1
-  [[ -n "$next" ]] || break
-  jq -e --arg token "$next" 'index($token) == null' >/dev/null 2>&1 <<<"$seen" || { printf '分頁重複，停止。\n' >&2; exit 1; }
-  seen="$(jq -c --arg token "$next" '. + [$token]' <<<"$seen")" || exit 1
-  token="$next"
-done
+# 唯讀列出所有類型的管道，由 gcloud 處理分頁；只輸出比對用欄位，不輸出憑證。
+channels="$(gcloud beta monitoring channels list --project="$project" --format="$channel_format")" || { printf '查詢失敗，未建立管道。\n' >&2; exit 1; }
+jq -e 'type == "array" and all(.[]; type == "object" and (.name | type == "string") and (.type | type == "string") and ((has("displayName") | not) or (.displayName | type == "string")) and (.enabled | type == "boolean") and (if .type == "slack" then (.labels.channel_name | type == "string") else true end))' >/dev/null 2>&1 <<<"$channels" || { printf '查詢結果無效，未建立管道。\n' >&2; exit 1; }
+matches="$(jq -c --arg display "$display" --arg channel "${channel#\#}" '[.[] | select(.displayName == $display or (.type == "slack" and (.labels.channel_name | ltrimstr("#")) == $channel)) | .name]' <<<"$channels")" || exit 1
 if [[ "$(jq length <<<"$matches")" != 0 ]]; then
   if [[ "$(jq length <<<"$matches")" == 1 ]]; then
     existing="$(jq -r '.[0]' <<<"$matches")"
     verify_channel "$existing" || { printf '既有管道不符或無法讀回，請人工核對。\n' >&2; exit 1; }
-    unset access_token
     printf '既有管道：%s\n' "$existing"
     exit 0
   fi
@@ -72,6 +51,9 @@ fi
 printf '將於專案 %s 建立 %s，頻道 %s。繼續？ [y/N] ' "$project" "$display" "$channel" >&2
 IFS= read -r answer </dev/tty || { printf '無法讀取確認。\n' >&2; exit 1; }
 [[ "$answer" == y || "$answer" == Y ]] || { printf '已取消。\n' >&2; exit 1; }
+# 取得建立管道所需的短期存取權杖，不變更資源或輸出權杖。
+access_token="$(gcloud auth print-access-token 2>/dev/null)" || { printf '驗證失敗。\n' >&2; exit 1; }
+[[ "$access_token" =~ ^[A-Za-z0-9._~+/-]+=*$ ]] || { unset access_token; printf '驗證失敗。\n' >&2; exit 1; }
 printf 'Slack Bot User OAuth Token: ' >&2
 IFS= read -r -s slack_token </dev/tty || { printf '\n無法讀取 Token。\n' >&2; exit 1; }
 printf '\n' >&2
