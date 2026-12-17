@@ -18,8 +18,6 @@
 | `08_create-vm.sh` | 建立商戶 VM 與固定 IP。 |
 | `09_add-vm-ssh-key.sh` | 設定限制來源的 SSH 防火牆與臨時公鑰。 |
 | `10_remove-vm-ssh-key.sh` | 移除該 SSH 公鑰與防火牆規則。 |
-| `11_setup-monitoring-shared.sh` | 驗證共用管道及 API，設定監控共用 namespace。 |
-| `12_setup-merchant-monitoring.sh` | 設定商戶私人健康檢查及告警；可選擇授權後遷移。 |
 | `99_remove-exec-iam-account-role.sh` | 撤銷執行者角色綁定，不刪除資源。 |
 
 ## 共用資源
@@ -63,25 +61,16 @@ bash 03_co-signer/scripts/10_remove-vm-ssh-key.sh MERCHANT_SLUG
 
 ## 配對後監控
 
-先完成 [共用通知設定](../01_share-resources/README.md#首次共用通知)，或確認既有管道及設定；監控尚未完成正式環境驗證。授權後設定一次共用資源：
+取得授權後依 [正式監控手冊](../04_monitor/README.md) 設定；商戶 VM 完成安裝、配對及啟用並確認私人 `/check` 可連線後：
 
 ```bash
-bash 03_co-signer/scripts/11_setup-monitoring-shared.sh
+bash 04_monitor/scripts/12_setup-cosigner-monitoring-shared.sh
+bash 04_monitor/scripts/13_setup-merchant-monitoring.sh MERCHANT_SLUG
+bash 04_monitor/scripts/14_attach-slack-to-merchant.sh MERCHANT_SLUG
+bash 04_monitor/scripts/15_attach-telegram-to-merchant.sh MERCHANT_SLUG
 ```
 
-每商戶完成安裝、配對、啟用，確認 VM 私人 IP 可連 `/check` 後：
-
-```bash
-bash 03_co-signer/scripts/12_setup-merchant-monitoring.sh MERCHANT_SLUG
-```
-
-不可對公網開放 TCP 9999。既有僅 Slack 政策須獲明確遷移授權，由單一操作者執行：
-
-```bash
-bash 03_co-signer/scripts/12_setup-merchant-monitoring.sh MERCHANT_SLUG --migrate-telegram
-```
-
-若 endpoint IP 漂移或執行失敗，先確認現況，不假設回滾；排查、私人檢查 IAM 與驗收限制見 [監控操作手冊](../docs/co-signer/MonitoringOperations.md#co-signer-健康監控)。
+`12` 只需共用設定一次；將 `MERCHANT_SLUG` 換成商戶代號，`14`／`15` 依所需通知選用。`13` 不接管道，setup／attach 不移除舊管道。不可將 TCP 9999 對公網開放。依資源 ID 人工判斷沿用或退役，詳見 [監控手冊](../docs/co-signer/MonitoringOperations.md#co-signer-健康監控)。
 
 ## 權限清理
 

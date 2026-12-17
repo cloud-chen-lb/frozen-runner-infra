@@ -44,7 +44,6 @@
 | 21 | `21_run-production-deploy.sh` | 以已建置的 release tag 觸發 migration 後 app deploy。 |
 | 22 | `22_verify-deployment.sh` | 驗證 image、migration job/execution、Cloud Run revision 與選用 smoke test。 |
 | 23 | `23_get-public-ip.sh` | 選用：查詢 Cloud NAT 固定出口 IP。 |
-| 24 | `24_setup-main-app-monitoring.sh` | 唯讀預檢既有監控；明確 `--apply` 才更新。 |
 | 99 | `99_remove-exec-iam-account-role.sh` | 選用清理：只撤銷執行者自訂 role binding，不刪除資源。 |
 
 ## 一次性基礎設施
@@ -124,18 +123,7 @@ Co-Signer VM、MySQL、KMS、Pairing Token、`.env`、activation 與 callback te
 
 ## 健康監控
 
-正式操作先取得授權，唯讀盤點共用管道與既有 Main App 檢查／政策，再由管理員依 [共用 Telegram 手冊](../docs/monitoring/TelegramMonitoring.md#6-已部署轉送函式的人工原始碼發布) 在維護時段發布新版並確認流量、設定、IAM 及 Eventarc；Slack 原生通知獨立，不受 Telegram 短暫中斷影響。不可重跑初次設定取代發布。
-
-在 `scripts/env/env.sh` 設定 `MAIN_APP_MONITORING_HOST` 為既有 Global Load Balancer HTTPS 主機名稱（不含協定、路徑或連接埠）；在 `01_share-resources/scripts/env/env.sh` 設定共用兩管道、topic 與 `MONITORING_MAIN_APP_POLICY_NAME`，名稱須是同專案唯一的既有政策顯示名稱且與轉送 revision 完全一致。獲准後由 infra 專案根目錄執行：
-
-```bash
-bash 02_main-app/scripts/24_setup-main-app-monitoring.sh
-bash 02_main-app/scripts/24_setup-main-app-monitoring.sh --apply
-```
-
-第一行唯讀預檢並列出待變更欄位；確認目標及變更並取得寫入授權後才執行第二行。它只更新唯一且屬於目標專案的既有檢查與引用它的政策，不建立新資源；`--apply` 先驗證接收流量的轉送 revision 政策名稱及共用設定。檢查經 GLB 的 `GET /api/health`，只接受 200、週期 300 秒、逾時 10 秒；政策持續 300 秒，管道精確設為共用 Slack 和 Telegram，只通知 `OPENED`，不保留其他管道。保留既有評估條件與日誌連結；讀回失敗或不符表示結果待確認，不假設回滾。
-
-缺共用設定請依 [共用手冊](../docs/monitoring/SharedMonitoringOperations.md#共用健康監控) 補齊；確認共用資源缺失且原預期已部署，請維運修復原資源，不執行初次建立。權限不足、查詢失敗或設定不符應分別排查並停止。共用驗證通過但 Main App 的 Uptime Check 或政策不存在／不唯一時，請維運確認既有目標，不重跑 `01`。正式端到端驗收尚未執行，須另獲授權，以受控 Cloud Monitoring 開啟事件分別驗證 Main App 和 Co-Signer 均送達 Slack、Telegram 且可區分來源；直接發 Pub/Sub 不算，不製造正式服務或資料庫故障。
+正式授權後依 [監控手冊](../04_monitor/README.md) 設定：`09` 建立或更新健康檢查與告警，選用 `10`／`11` 分別附加 Slack／Telegram；`09` 不接管道。正式端到端驗收須另行授權。
 
 ## 清理
 

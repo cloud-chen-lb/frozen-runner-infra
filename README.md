@@ -87,10 +87,12 @@ README 為準。
 
 1. [`01_share-resources/README.md`](01_share-resources/README.md)
 2. [`02_main-app/README.md`](02_main-app/README.md)
-3. [`02_main-app/README.md`](02_main-app/README.md)
-4. [`02_main-app/README.md`](02_main-app/README.md)
+3. [`03_co-signer/README.md`](03_co-signer/README.md)
+4. [`04_monitor/README.md`](04_monitor/README.md)
 
-反向撤銷 custom provisioning role 的順序為 deploy、main-app、Cloud SQL、
+完成 Main App 與 Co-Signer 後，依 [正式監控手冊](04_monitor/README.md) 建立監控：先準備選用的通知，再設定 Main App；商戶配對後設定共用及逐商戶監控。
+
+反向撤銷 custom provisioning role 時先完成監控撤權，再處理 Co-Signer、main-app、
 network，各執行對應的 `scripts/99_remove-exec-iam-account-role.sh`。這些
 script 只移除 `EXEC_IAM_ACCOUNT` 的 provisioning role binding，不刪除
 runtime/deploy identities 或已建立的資源；撤銷後可用 IAM policy 檢查確認只
@@ -137,31 +139,31 @@ Safeheron activation 與 start/setup 不會寫入 Git 或由 Cloud Build 管理�
 資源、不刪除 runtime/deploy service account，也不刪除未知人員的 roles：
 
 ```bash
-bash 01_share-resources/scripts/99_remove-exec-iam-account-role.sh
-bash 02_main-app/scripts/99_remove-exec-iam-account-role.sh
-bash 02_main-app/scripts/99_remove-exec-iam-account-role.sh
-bash 02_main-app/scripts/99_remove-exec-iam-account-role.sh
-bash 02_main-app/scripts/99_remove-exec-iam-account-role.sh
+bash 04_monitor/scripts/99_remove-exec-iam-account-role.sh
 bash 03_co-signer/scripts/99_remove-exec-iam-account-role.sh
+bash 02_main-app/scripts/99_remove-exec-iam-account-role.sh
+bash 01_share-resources/scripts/99_remove-exec-iam-account-role.sh
 ```
 
-最後一支是 Co-Signer 的 revoke-only cleanup；本 repo 不建立 Co-Signer resource。
+監控撤權的範圍與前置條件見 [監控手冊](04_monitor/README.md#撤銷執行者權限)。
 
 ### Local verification
 
 這些命令只執行 local tests、shell syntax check、YAML parse 與 diff whitespace check，
 不會宣稱或驗證 live GCP resource 已建立：
 
+Main App 的測試命令見[主服務本機測試](docs/main-app/Testing.md)。
+
 ```bash
 bash 01_share-resources/tests/scripts.sh
-bash 02_main-app/tests/scripts.sh
-bash 02_main-app/tests/scripts.sh
-bash 02_main-app/tests/scripts.sh
-bash 02_main-app/tests/scripts.sh
+bash 01_share-resources/tests/monitoring-apis.sh
 bash 03_co-signer/tests/scripts.sh
-bash -n 01_share-resources/scripts/*.sh 02_main-app/scripts/*.sh 02_main-app/scripts/*.sh \
-  02_main-app/scripts/*.sh 02_main-app/scripts/*.sh \
-  02_main-app/scripts/*.sh 03_co-signer/scripts/*.sh
+for test_script in 04_monitor/tests/*.sh; do
+  bash "$test_script" || exit 1
+done
+node --test 04_monitor/tests/telegram-push.test.cjs
+find 01_share-resources/scripts 03_co-signer/scripts 04_monitor/scripts \
+  -type f -name '*.sh' -exec bash -c 'for script do bash -n "$script" || exit 1; done' _ {} +
 ruby -e 'require "yaml"; ARGV.each { |path| YAML.load_file(path) }' \
   $(git ls-files '*.yaml' '*.yml')
 git diff --check

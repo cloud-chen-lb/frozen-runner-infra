@@ -98,7 +98,3 @@ PRODUCTION_TRIGGER_NAME="${PROJECT_NAME}-production-deploy-trigger"
 PRODUCTION_APP_NAME="${PROJECT_NAME}-main-app"
 # PRODUCTION_MIGRATION_JOB_NAME 是正式 migration Cloud Run Job 名稱；格式為 GCP job 資源名稱。
 PRODUCTION_MIGRATION_JOB_NAME="${PROJECT_NAME}-db-migration"
-
-# Main App Load Balancer 的 DNS 主機名稱，不含協定、路徑或連接埠。
-# 接上監控前填既有 HTTPS Uptime Check 的主機名稱，不含協定、路徑或連接埠；24 使用。留空停止接線，改值會選擇另一檢查；非憑證。
-MAIN_APP_MONITORING_HOST=""

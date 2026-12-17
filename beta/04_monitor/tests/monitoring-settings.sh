@@ -37,7 +37,6 @@ SETTINGS
 bash -c 'set -eu; PROJECT_NAME=already; GOOGLE_PROJECT_ID=already-project; MERCHANT_SLUG=merchant; SCRIPT_DIR=caller; source "$1" --project-loaded; [[ "$PROJECT_NAME" = already && "$GOOGLE_PROJECT_ID" = already-project && "$MERCHANT_SLUG" = merchant && "$SCRIPT_DIR" = caller && "$MONITORING_TELEGRAM_TOPIC" = custom-topic && "$MONITORING_TELEGRAM_CHANNEL_DISPLAY_NAME" = custom-telegram && "$MONITORING_SLACK_CHANNEL_DISPLAY_NAME" = custom-slack && "$MONITORING_MAIN_APP_POLICY_NAME" = custom-policy && "$TELEGRAM_CHAT_ID" = fixture-chat && "$MONITORING_SLACK_CHANNEL_NAME" = fixture-channel ]]' _ "$loader"
 printf 'MONITORING_TELEGRAM_TOPIC=override-topic\n' > "$tmp/override.sh"
 SHARED_MONITORING_ENV_FILE="$tmp/override.sh" bash -c 'PROJECT_NAME=existing; source "$1" --project-loaded; [[ "$MONITORING_TELEGRAM_TOPIC" = override-topic ]]' _ "$loader"
-printf 'beta_validate_inputs() { :; }\n' > "$tmp/beta/global-env/validate.sh"
 cp "$tmp/beta/global-env/env.sh" "$tmp/global-good.sh"
 printf 'PROJECT_NAME=sample\nfalse\nprintf reached > "%s"\n' "$tmp/global-after-failure" > "$tmp/beta/global-env/env.sh"
 if bash -c 'set -e; source "$1"; printf reached > "$2"' _ "$loader" "$tmp/after-loader"; then
@@ -48,7 +47,7 @@ fi
 cp "$tmp/global-good.sh" "$tmp/beta/global-env/env.sh"
 cp "$tmp/beta/04_monitor/scripts/env/env.sh" "$tmp/module-good.sh"
 printf 'false\nprintf reached > "%s"\n' "$tmp/module-after-failure" > "$tmp/beta/04_monitor/scripts/env/env.sh"
-for mode in normal exec-role project-loaded; do
+for mode in normal project-loaded; do
   if bash -c 'set -e; PROJECT_NAME=already; GOOGLE_PROJECT_ID=sample-project; if [[ "$2" = normal ]]; then source "$1"; else source "$1" "--$2"; fi; printf reached > "$3"' _ "$loader" "$mode" "$tmp/after-module"; then
     printf 'FAIL: %s 模式直接載入不可忽略共用設定中的失敗\n' "$mode" >&2
     exit 1
@@ -56,16 +55,9 @@ for mode in normal exec-role project-loaded; do
   [[ ! -e "$tmp/module-after-failure" && ! -e "$tmp/after-module" ]]
 done
 cp "$tmp/module-good.sh" "$tmp/beta/04_monitor/scripts/env/env.sh"
-printf 'false\nprintf reached > "%s"\n' "$tmp/validate-after-failure" > "$tmp/beta/global-env/validate.sh"
-if bash -c 'set -e; source "$1" --exec-role; printf reached > "$2"' _ "$loader" "$tmp/after-validation"; then
-  printf 'FAIL: 直接載入不可忽略驗證檔中的失敗\n' >&2
-  exit 1
-fi
-[[ ! -e "$tmp/validate-after-failure" && ! -e "$tmp/after-validation" ]]
-printf 'beta_validate_inputs() { :; }\n' > "$tmp/beta/global-env/validate.sh"
 printf 'PROJECT_NAME=other-project\nGOOGLE_PROJECT_ID=other-project\nMONITORING_TELEGRAM_TOPIC=override-topic\n' > "$tmp/override.sh"
-for mode in normal exec-role; do
-  if ! SHARED_MONITORING_ENV_FILE="$tmp/override.sh" bash -c 'set -e; if [[ "$2" = normal ]]; then source "$1"; else source "$1" --exec-role; fi; [[ "$PROJECT_NAME" = sample && "$GOOGLE_PROJECT_ID" = sample-project && "$MONITORING_TELEGRAM_TOPIC" = custom-topic ]]' _ "$loader" "$mode"; then
+for mode in normal; do
+  if ! SHARED_MONITORING_ENV_FILE="$tmp/override.sh" bash -c 'set -e; source "$1"; [[ "$PROJECT_NAME" = sample && "$GOOGLE_PROJECT_ID" = sample-project && "$MONITORING_TELEGRAM_TOPIC" = custom-topic ]]' _ "$loader" "$mode"; then
     printf 'FAIL: %s 模式不可使用商戶監控設定覆寫\n' "$mode" >&2
     exit 1
   fi

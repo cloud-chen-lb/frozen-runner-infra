@@ -179,25 +179,13 @@ sudo ./cosigner export-public-key
 
 ## 商戶健康監控
 
-監控腳本已有離線實作，但尚未在 GCP 驗證；**未取得明確正式環境操作授權前不得部署**。
-腳本可能建立部分資源後停止，詳見 [README](../../03_co-signer/README.md)。
+尚未在正式 GCP 驗證，先取得授權並參考 [正式監控手冊](../../04_monitor/README.md)。商戶 VM 完成安裝、配對及啟用，確認私人 `/check` 可連線後執行；不可將 TCP 9999 對公網開放。
 
-1. 取得授權後，先由管理員依 [Slack 設定手冊](../monitoring/SlackMonitoring.md) 設定並測試
-   共用通知管道，將完整資源名稱填入 `01_share-resources/scripts/env/env.sh`；共用監控前置資源預計
-   只設定一次。另依 [Telegram 手冊](../monitoring/TelegramMonitoring.md) 建立 Bot、Secret、執行
-   有效 IAM 預檢；首次建立獲准後依序執行共用 API → Telegram `05` → 填入 `05` 輸出的
-   Telegram 管道名稱 → `11`，再執行下列商戶 `12`。
-2. 獲准部署且商戶 VM 建立及 Co-Signer 安裝、配對、啟用完成後，才以
-   該商戶 slug 執行商戶監控設定。部署前確認 `/check` 可由 VM 私人 IP 存取；不可
-   將 TCP 9999 對公網開放。預期防火牆僅允許 `35.199.192.0/19` 來源，並以該 VM
-   實際 service account 限定目標及 `tcp:9999`。
-   將 `MERCHANT_SLUG` 換成實際商戶 slug，執行 `bash 03_co-signer/scripts/12_setup-merchant-monitoring.sh MERCHANT_SLUG`。
-3. 每商戶獨立檢查 HTTP 200 和 JSON `$.status` 字串 `UP`；每五分鐘檢查、
-   逾時 10 秒，至少兩個來源失敗持續五分鐘才開啟通知。來源標籤及政策仍待驗證，
-   實際通知時間受排程影響，不保證五分鐘內送達，也不設定恢復通知。
+```bash
+bash 04_monitor/scripts/12_setup-cosigner-monitoring-shared.sh
+bash 04_monitor/scripts/13_setup-merchant-monitoring.sh MERCHANT_SLUG
+bash 04_monitor/scripts/14_attach-slack-to-merchant.sh MERCHANT_SLUG
+bash 04_monitor/scripts/15_attach-telegram-to-merchant.sh MERCHANT_SLUG
+```
 
-VM 刪除重建可能改變私人 IP；endpoint 不符時腳本停止而非自動覆寫。先確認
-商戶、VM 私人 IP、網路及 endpoint，經授權手動更新 endpoint，再重新驗證私人連線
-與檢查。故障排查與安全限制見 [監控手冊](MonitoringOperations.md#co-signer-健康監控)
-及 [Slack 手冊](../monitoring/SlackMonitoring.md)；測試通知不代表完整告警驗證，模擬故障或停用正式 Co-Signer 須事先
-明確核准。
+`12` 共用一次；將 `MERCHANT_SLUG` 換成商戶代號，`14`／`15` 按需要選用。`13` 不接管道；setup 與 attach 不移除舊管道。依資源 ID 判定可沿用或需人工退役，正式驗收與退場須另行授權。排查見 [監控手冊](MonitoringOperations.md#co-signer-健康監控)。

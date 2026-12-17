@@ -1,0 +1,150 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const Module = require('node:module');
+const { createNotifier } = require('../../cloud-run-functions/telegram-notifier/notifier');
+
+const options = { projectId: 'beta-project', topic: 'projects/beta-project/topics/alerts', projectName: 'beta', mainAppPolicyName: 'beta-main-app-health-failure', chatId: '123', token: 'test-token' };
+const push = (incident) => ({ message: { data: Buffer.from(JSON.stringify({ incident })).toString('base64') } });
+const incident = (policy_name) => ({ state: 'open', policy_name, incident_id: 'incident-1', scoping_project_id: options.projectId });
+function response() {
+  return { statusCode: null, status(code) { this.statusCode = code; return this; }, send() { return this; } };
+}
+
+const mainTitle = '⚠️ Frozen Runner｜主應用程式無法正常存取（health check 失敗）';
+const linkLabel = '查看 GCP 事件（工程排查）';
+const consoleUrl = 'https://console.cloud.google.com/monitoring/alerting/incidents/0.og6tx4av51yf?project=beta-project';
+
+async function deliver(policy, fields) {
+  const sent = [];
+  const handler = createNotifier({ ...options, fetchImpl: async (_url, init) => {
+    sent.push(JSON.parse(init.body));
+    return { ok: true, json: async () => ({ ok: true }) };
+  } });
+  const res = response();
+  await handler({ body: push({ ...incident(policy), incident_id: '0.og6tx4av51yf', ...fields }) }, res);
+  assert.equal(res.statusCode, 204);
+  assert.equal(sent.length, 1);
+  return sent[0];
+}
+
+for (const [policy, title] of [
+  [options.mainAppPolicyName, mainTitle],
+  ['beta-echox-cosigner-health-failure', '⚠️ 商戶 echox｜Co-Signer 無法正常存取（health check 失敗）'],
+  ['beta-other-merchant-cosigner-health-failure', '⚠️ 商戶 other-merchant｜Co-Signer 無法正常存取（health check 失敗）'],
+]) {
+  test(`HTTP push：${title}`, async () => {
+    const prefix = `${title}\n\n`;
+    assert.deepEqual(await deliver(policy, { url: consoleUrl, summary: 'private detail' }), {
+      chat_id: options.chatId,
+      text: `${prefix}${linkLabel}`,
+      entities: [{ type: 'text_link', offset: prefix.length, length: linkLabel.length, url: consoleUrl }],
+      link_preview_options: { is_disabled: true },
+    });
+  });
+}
+
+test('缺少或不符的網址只顯示安全事件編號', async () => {
+  for (const url of [undefined, null, 'not-a-url',
+    consoleUrl.replace('https:', 'http:'), consoleUrl.replace('.google.com', '.example.com'),
+    consoleUrl.replace('.google.com', '.google.com:444'), consoleUrl.replace('https://', 'https://user@'),
+    consoleUrl.replace('beta-project', 'other-project'), consoleUrl.replace('?project=beta-project', ''),
+    `${consoleUrl}&project=other-project`, consoleUrl.replace('0.og6tx4av51yf', 'another-id'),
+    consoleUrl.replace('/incidents/', '/policies/'),
+  ]) {
+    const sent = await deliver(options.mainAppPolicyName, { url });
+    assert.equal(sent.text, `${mainTitle}\n\nGCP 事件連結未提供，請轉交工程：事件編號 0.og6tx4av51yf`);
+    assert.equal(sent.entities, undefined);
+  }
+});
+
+test('不轉貼不安全的事件編號或商戶欄位', async () => {
+  const sent = await deliver('beta-https://external.example-cosigner-health-failure', {
+    incident_id: '<unsafe>\nhttps://external.example', url: consoleUrl,
+  });
+  assert.equal(sent.text, '⚠️ 商戶｜Co-Signer 無法正常存取（health check 失敗）\n\nGCP 事件連結未提供，請轉交工程');
+  assert.equal(sent.entities, undefined);
+});
+
+test('備援不顯示看似網域的事件編號', async () => {
+  for (const incident_id of ['external.example', '0.com']) {
+    const sent = await deliver(options.mainAppPolicyName, { incident_id, url: undefined });
+    assert.equal(sent.text, `${mainTitle}\n\nGCP 事件連結未提供，請轉交工程`);
+    assert.equal(sent.entities, undefined);
+  }
+});
+
+test('格式錯誤及非目標事件回應 204 且不傳送', async () => {
+  const sent = [];
+  const handler = createNotifier({ ...options, fetchImpl: async () => { sent.push(true); } });
+  for (const body of [null, {}, { message: { data: 'not base64!' } }, push({ ...incident(options.mainAppPolicyName), state: 'closed' }), push(incident('other-policy'))]) {
+    const res = response();
+    await handler({ body }, res);
+    assert.equal(res.statusCode, 204);
+  }
+  assert.equal(sent.length, 0);
+});
+
+test('Telegram 回應失敗或連線失敗時回應 500', async () => {
+  for (const fetchImpl of [async () => ({ ok: false }), async () => ({ ok: true, json: async () => ({ ok: false }) }), async () => { throw new Error('sensitive'); }]) {
+    const handler = createNotifier({ ...options, fetchImpl });
+    const res = response();
+    await handler({ body: push(incident(options.mainAppPolicyName)) }, res);
+    assert.equal(res.statusCode, 500);
+  }
+});
+
+test('忽略其他專案及缺少專案的事件', async () => {
+  const sent = [];
+  const handler = createNotifier({ ...options, fetchImpl: async () => { sent.push(true); return { ok: true, json: async () => ({ ok: true }) }; } });
+  for (const scoping_project_id of ['external-project', undefined]) {
+    const res = response();
+    await handler({ body: push({ ...incident(options.mainAppPolicyName), scoping_project_id }) }, res);
+    assert.equal(res.statusCode, 204);
+  }
+  assert.equal(sent.length, 0);
+});
+
+test('忽略缺少或不是非空字串 incident_id 的事件', async () => {
+  const sent = [];
+  const handler = createNotifier({ ...options, fetchImpl: async () => { sent.push(true); return { ok: true, json: async () => ({ ok: true }) }; } });
+  for (const incident_id of [undefined, '', 123]) {
+    const res = response();
+    await handler({ body: push({ ...incident(options.mainAppPolicyName), incident_id }) }, res);
+    assert.equal(res.statusCode, 204);
+  }
+  assert.equal(sent.length, 0);
+});
+
+test('部署進入點以 HTTP 註冊 notifyTelegram 並處理 push', async () => {
+  const originalLoad = Module._load;
+  const oldFetch = global.fetch;
+  const keys = ['GOOGLE_PROJECT_ID', 'MONITORING_TELEGRAM_TOPIC', 'PROJECT_NAME', 'MONITORING_MAIN_APP_POLICY_NAME', 'TELEGRAM_CHAT_ID', 'TELEGRAM_BOT_TOKEN'];
+  const previous = keys.map((key) => process.env[key]);
+  let registered;
+  const sent = [];
+  try {
+    [process.env.GOOGLE_PROJECT_ID, process.env.MONITORING_TELEGRAM_TOPIC, process.env.PROJECT_NAME, process.env.MONITORING_MAIN_APP_POLICY_NAME, process.env.TELEGRAM_CHAT_ID, process.env.TELEGRAM_BOT_TOKEN] = [options.projectId, options.topic, options.projectName, options.mainAppPolicyName, options.chatId, options.token];
+    global.fetch = async (url, init) => { sent.push(JSON.parse(init.body)); return { ok: true, json: async () => ({ ok: true }) }; };
+    Module._load = function(request, ...args) {
+      if (request === '@google-cloud/functions-framework') return { http(name, handler) { registered = { name, handler }; }, cloudEvent() {} };
+      return originalLoad.call(this, request, ...args);
+    };
+    require('../../cloud-run-functions/telegram-notifier/index');
+    assert.equal(registered?.name, 'notifyTelegram');
+    const res = response();
+    await registered.handler({ body: push(incident(options.mainAppPolicyName)) }, res);
+    assert.equal(res.statusCode, 204);
+    assert.equal(sent.length, 1);
+    assert.ok(sent[0].text.startsWith(`${mainTitle}\n\n`));
+    const otherRes = response();
+    await registered.handler({ body: push({ ...incident(options.mainAppPolicyName), scoping_project_id: 'external-project' }) }, otherRes);
+    assert.equal(otherRes.statusCode, 204);
+    assert.equal(sent.length, 1);
+  } finally {
+    Module._load = originalLoad;
+    global.fetch = oldFetch;
+    keys.forEach((key, i) => { if (previous[i] === undefined) delete process.env[key]; else process.env[key] = previous[i]; });
+  }
+});
