@@ -144,6 +144,25 @@ monitoring_api_request() (
   _monitoring_api_send "${method}" "${url}" "${input}"
 )
 
+# 私密建立內容由標準輸入傳送，不寫入參數或檔案。
+monitoring_post_uptime_check_private() (
+  set +x +v
+  set +a
+  set -o pipefail
+  unset _monitoring_api_access_token SSLKEYLOGFILE sslkeylogfile
+  local project="${1:-}" _monitoring_api_access_token response status body name
+  [[ $# == 1 && "$project" =~ ^[a-z][a-z0-9-]{4,28}[a-z0-9]$ ]] || return 1
+  # 取得目前身分的存取權杖供 Monitoring API 驗證；不修改雲端資源，權杖不得輸出。
+  _monitoring_api_access_token="$(gcloud auth print-access-token --project="$project" </dev/null 2>/dev/null)" || { printf 'Monitoring authentication failed\n' >&2; return 1; }
+  [[ "$_monitoring_api_access_token" =~ ^[A-Za-z0-9._~+/-]+=*$ ]] || return 1
+  response="$(curl -q --silent --show-error --request POST --header @/dev/fd/3 --header 'Content-Type: application/json' --data-binary @- --write-out $'\n%{http_code}' "https://monitoring.googleapis.com/v3/projects/${project}/uptimeCheckConfigs" 3< <(printf 'Authorization: Bearer %s\n' "$_monitoring_api_access_token") 2>/dev/null)" || { printf 'Monitoring API request failed\n' >&2; return 1; }
+  status="${response##*$'\n'}"
+  body="${response%$'\n'*}"
+  [[ "$status" == 200 || "$status" == 201 ]] || { printf 'Monitoring API request failed\n' >&2; return 1; }
+  name="$(jq -ser 'if length == 1 and (.[0].name | type == "string") then .[0].name else error("invalid name") end' 2>/dev/null <<<"$body")" || { printf 'Monitoring API returned invalid response\n' >&2; return 1; }
+  printf '%s\n' "$name"
+)
+
 monitoring_api_create_private_uptime() (
   set +x +v
   [[ $# == 3 && "$1" =~ ^[a-z][a-z0-9-]{4,28}[a-z0-9]$ && "$2" =~ ^[0-9]+$ ]] || return 1

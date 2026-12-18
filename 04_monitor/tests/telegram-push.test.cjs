@@ -16,9 +16,9 @@ const mainTitle = '⚠️ Frozen Runner｜主應用程式無法正常存取（he
 const linkLabel = '查看 GCP 事件（工程排查）';
 const consoleUrl = 'https://console.cloud.google.com/monitoring/alerting/incidents/0.og6tx4av51yf?project=beta-project';
 
-async function deliver(policy, fields) {
+async function deliver(policy, fields, overrides = {}) {
   const sent = [];
-  const handler = createNotifier({ ...options, fetchImpl: async (_url, init) => {
+  const handler = createNotifier({ ...options, ...overrides, fetchImpl: async (_url, init) => {
     sent.push(JSON.parse(init.body));
     return { ok: true, json: async () => ({ ok: true }) };
   } });
@@ -28,6 +28,15 @@ async function deliver(policy, fields) {
   assert.equal(sent.length, 1);
   return sent[0];
 }
+
+test('主應用事件關閉與提醒文案', async () => {
+  const closedTitle = '✅ Frozen Runner｜主應用程式恢復正常存取（health check 成功）';
+  assert.equal((await deliver(options.mainAppPolicyName, { state: 'closed', renotify: true, url: consoleUrl })).text.split('\n')[0], closedTitle);
+  assert.match((await deliver(options.mainAppPolicyName, { renotify: true, url: consoleUrl })).text, /事件仍開啟/);
+  assert.match((await deliver(options.mainAppPolicyName, { url: consoleUrl })).text, /無法正常存取/);
+  assert.match((await deliver('beta-echox-cosigner-health-failure', { renotify: true })).text, /無法正常存取/);
+  assert.equal((await deliver(options.mainAppPolicyName, { state: 'closed' }, { betaMonitoring: false })).text.split('\n')[0], closedTitle);
+});
 
 for (const [policy, title] of [
   [options.mainAppPolicyName, mainTitle],
@@ -78,7 +87,7 @@ test('備援不顯示看似網域的事件編號', async () => {
 test('格式錯誤及非目標事件回應 204 且不傳送', async () => {
   const sent = [];
   const handler = createNotifier({ ...options, fetchImpl: async () => { sent.push(true); } });
-  for (const body of [null, {}, { message: { data: 'not base64!' } }, push({ ...incident(options.mainAppPolicyName), state: 'closed' }), push(incident('other-policy'))]) {
+  for (const body of [null, {}, { message: { data: 'not base64!' } }, push({ ...incident('beta-echox-cosigner-health-failure'), state: 'closed' }), push(incident('other-policy'))]) {
     const res = response();
     await handler({ body }, res);
     assert.equal(res.statusCode, 204);

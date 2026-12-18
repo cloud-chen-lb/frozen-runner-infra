@@ -106,6 +106,7 @@ absent 'pubsub topics (create|update|add-iam-policy-binding)|channels (create|up
 run
 absent 'artifacts repositories update|storage buckets update'
 grep -q 'run deploy .*MONITORING_MAIN_APP_POLICY_NAME=sample-main-app-health-failure' "$LOG"
+absent 'BETA_MONITORING'
 grep -q 'run deploy .*--update-secrets=TELEGRAM_BOT_TOKEN=sample-telegram-bot-token:latest ' "$LOG"
 grep -q 'subscriptions create .*--push-auth-service-account=sample-monitor@test-project.iam.gserviceaccount.com.*--push-auth-token-audience=https://example.run.app' "$LOG"
 absent 'iam service-accounts|services identity create'

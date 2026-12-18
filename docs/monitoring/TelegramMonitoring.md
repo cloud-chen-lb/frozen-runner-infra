@@ -137,10 +137,25 @@ bash beta/04_monitor/scripts/15_attach-telegram-to-merchant.sh MERCHANT_SLUG
 
 1. 在 beta Console 的 Monitoring → Uptime checks 確認所選 Main App 與商戶檢查正常；到 Monitoring → Alerting 開啟相應的告警政策，核對已接上第 4 節取得的通知管道。
 2. 取得核准後，在 beta 測試時段讓選定對象的健康檢查暫時失敗，等 Cloud Monitoring 開啟 incident，確認預期群組收到 Bot 訊息，且能分辨 Main App 或對應商戶。測試後恢復健康檢查，確認監控回到正常狀態。
-3. 只通知異常開啟，不通知恢復。Telegram 傳送失敗會由 Pub/Sub 重送，可能收到重複訊息。若只直接發布 Pub/Sub 訊息，僅驗證轉送鏈路，不能視為健康檢查與告警政策已完成端到端驗收。
+3. Beta Main App 支援事件開啟、仍開啟提醒與關閉通知；Co-Signer 只通知異常開啟。實際通知仍取決於告警政策。Telegram 傳送失敗會由 Pub/Sub 重送，可能收到重複訊息。若只直接發布 Pub/Sub 訊息，僅驗證轉送鏈路，不能視為健康檢查與告警政策已完成端到端驗收。
 
 ## 後續維護：更新通知或輪替 Token
 
 更新轉送程式或變更告警群組後，依第 4 節重跑 `06`；輪替 Token 時，先依第 3 節在同一個 Secret 新增啟用版本，再重跑 `06`，因為既有執行個體不會立即換值。完成後依第 6 節驗收。不必先刪除 Cloud Run 或其他通知資源。
+
+### Beta 診斷日誌
+
+兩個環境的 notifier 都會為到達的請求寫入入口及完成紀錄；嘗試傳送時另有 Telegram API 結果。以 `trace_id` 對照同一請求。完成紀錄的 `outcome` 中，`sent` 才表示 Telegram 接受；`ignored` 與 `invalid_request` 雖回應 204，並未傳送；`send_failed` 回應 500，Pub/Sub 可能重送。`reason` 為固定失敗分類，不含回應原文。
+
+兩個環境可使用同一組 Logs Explorer 查詢；請先切到目標專案，並依該環境實際部署調整服務名稱。查詢使用備援文案的事件：
+
+```text
+resource.type="cloud_run_revision"
+resource.labels.service_name="frozen-runner-telegram-notifier"
+jsonPayload.event="telegram_request_completed"
+jsonPayload.link_fallback_reason:*
+```
+
+`link_fallback_reason` 依序區分 `missing_url`、`invalid_url`、`invalid_incident_id`、`unexpected_origin`、`unexpected_path`、`unexpected_project`、`url_has_credentials`。略過原因 `invalid_incident` 表示專案或必要事件欄位不符，`unsupported_state` 表示事件狀態不處理，`unmatched_policy` 表示政策不符合。日誌不記錄原始網址、通知內容、聊天 ID 或 Token；查詢結果仍應依組織規範限制存取。
 
 參考：[Telegram Bot API](https://core.telegram.org/bots/api#getupdates)、[Pub/Sub 驗證推送](https://cloud.google.com/pubsub/docs/authenticate-push-subscriptions)、[Cloud Run Secret](https://cloud.google.com/run/docs/configuring/services/secrets)。

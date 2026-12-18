@@ -54,6 +54,7 @@ run_scenarios() {
   local scenario
   for scenario in missing-key null-channels empty present other no-channel duplicate-channel channel-fail no-policy duplicate-policy policy-fail wrong-type wrong-display wrong-name trailing-newline numeric-project; do
     jq -n --arg display "$policy" '[{name:"projects/test-project/alertPolicies/policy-1",displayName:$display,notificationChannels:[]}]' >"$POLICIES"
+    if [[ "$target" != main-app ]]; then jq '.[0].alertStrategy = {notificationChannelStrategy:[{notificationChannelNames:["other"],renotifyInterval:"900s"}]}' "$POLICIES" >"$tmp/j"; mv "$tmp/j" "$POLICIES"; fi
     jq -n --arg name "$channel" --arg display "sample-alert-channel-$kind" --arg type "$type" '[{name:$name,displayName:$display,type:$type}]' >"$CHANNELS"
     unset CHANNEL_FAIL POLICY_FAIL || :
     case "$scenario" in
@@ -77,7 +78,10 @@ run_scenarios() {
     case "$scenario" in
       empty|missing-key|present|other|numeric-project)
         if ! bash "$entry" "$@" >"$tmp/out" 2>&1; then cat "$tmp/out" >&2; echo "FAIL: $kind $target $scenario" >&2; exit 1; fi
-        if [[ "$scenario" == present ]]; then ! grep -q -- '--request PATCH' "$LOG" || exit 1; else
+        if [[ "$target" == main-app ]]; then
+          grep -Fq 'updateMask=notificationChannels,alertStrategy.notificationChannelStrategy' "$LOG"
+          jq -e --arg c "$channel" '.alertStrategy.notificationChannelStrategy == [{notificationChannelNames:[$c],renotifyInterval:"1800s"}] and (.notificationChannels | index($c) != null)' "$PAYLOAD" >/dev/null
+        elif [[ "$scenario" == present ]]; then ! grep -q -- '--request PATCH' "$LOG" || exit 1; else
           grep -Fq -- 'https://monitoring.googleapis.com/v3/projects/test-project/alertPolicies/policy-1?updateMask=notificationChannels' "$LOG"
           expected="$(jq -nc --arg c "$channel" --arg o "$other_channel" --arg s "$scenario" 'if $s == "other" then [$o,$c] else [$c] end')"
           jq -e --argjson expected "$expected" 'keys == ["name","notificationChannels"] and .name == "projects/test-project/alertPolicies/policy-1" and .notificationChannels == $expected' "$PAYLOAD" >/dev/null
@@ -92,6 +96,7 @@ run_scenarios() {
       policy-fail) grep -q '政策查詢失敗' "$tmp/out" ;;
     esac
     [[ "$(grep -c '^beta monitoring channels list ' "$LOG")" == 1 ]]
+    if [[ "$target" != main-app ]] && grep '^monitoring policies list ' "$LOG" | grep -q 'alertStrategy'; then echo 'FAIL: merchant policy list requested alertStrategy' >&2; exit 1; fi
     case "$scenario" in
       empty|present|other|numeric-project|missing-key|no-policy|duplicate-policy|policy-fail)
         [[ "$(grep -c '^monitoring policies list ' "$LOG")" == 1 ]] ;;
@@ -120,5 +125,16 @@ for kind in slack telegram; do
   reject_without_cloud "$scripts/merchant.sh" alpha extra
   run_scenarios "$scripts/main.sh" main-app
   run_scenarios "$scripts/merchant.sh" alpha alpha
+  channel="projects/test-project/notificationChannels/$id"
+  other_channel="projects/test-project/notificationChannels/$other"
+  jq -n --arg c "$channel" --arg o "$other_channel" '[{name:"projects/test-project/alertPolicies/policy-1",displayName:"main-policy",notificationChannels:[$c,$o],alertStrategy:{notificationChannelStrategy:[{notificationChannelNames:[$c,$o],renotifyInterval:"900s"}]}}]' >"$POLICIES"
+  jq -n --arg c "$channel" --arg d "sample-alert-channel-$kind" --arg t "$type" '[{name:$c,displayName:$d,type:$t}]' >"$CHANNELS"
+  : >"$LOG"
+  bash "$scripts/main.sh" >"$tmp/out" 2>&1
+  jq -e --arg c "$channel" --arg o "$other_channel" '.notificationChannels == [$c,$o] and .alertStrategy.notificationChannelStrategy == [{notificationChannelNames:[$o],renotifyInterval:"900s"},{notificationChannelNames:[$c],renotifyInterval:"1800s"}]' "$PAYLOAD" >/dev/null
+  jq --slurpfile p "$PAYLOAD" '.[0].alertStrategy = $p[0].alertStrategy' "$POLICIES" >"$tmp/j"; mv "$tmp/j" "$POLICIES"
+  : >"$LOG"
+  bash "$scripts/main.sh" >"$tmp/out" 2>&1
+  if grep -q -- '--request PATCH' "$LOG"; then echo 'FAIL: rerun unexpectedly patched policy' >&2; exit 1; fi
 done
 printf 'attach alert tests passed\n'

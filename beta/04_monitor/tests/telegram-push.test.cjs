@@ -16,9 +16,92 @@ const mainTitle = '⚠️ Frozen Runner｜主應用程式無法正常存取（he
 const linkLabel = '查看 GCP 事件（工程排查）';
 const consoleUrl = 'https://console.cloud.google.com/monitoring/alerting/incidents/0.og6tx4av51yf?project=beta-project';
 
-async function deliver(policy, fields) {
+test('beta 診斷紀錄區分結果並保護敏感內容', async () => {
+  const records = [];
+  let calls = 0;
+  const handler = createNotifier({ ...options, chatId: 'private-chat-id', log: row => records.push(row), fetchImpl: async () => {
+    calls++; return { status: 200, ok: true, json: async () => ({ ok: true, description: 'private-response' }) };
+  } });
+  const res = response();
+  await handler({ method: 'POST', body: push({ ...incident(options.mainAppPolicyName), summary: 'private-chat-content' }) }, res);
+  assert.equal(res.statusCode, 204);
+  assert.deepEqual(records.map(row => row.event), ['telegram_request_received', 'telegram_api_result', 'telegram_request_completed']);
+  assert.equal(new Set(records.map(row => row.trace_id)).size, 1);
+  assert.match(records[0].trace_id, /^[0-9a-f-]{36}$/);
+  assert.equal(records[2].outcome, 'sent');
+  assert.equal(records[2].link_fallback_reason, 'missing_url');
+  for (const secret of [options.token, 'private-chat-id', 'private-response', 'private-chat-content']) assert.ok(!JSON.stringify(records).includes(secret));
+  records.length = 0;
+  await handler({ body: {} }, response());
+  assert.equal(records.at(-1).outcome, 'invalid_request');
+  records.length = 0;
+  await handler({ body: push(incident('other-policy')) }, response());
+  assert.equal(records.at(-1).outcome, 'ignored');
+  assert.equal(calls, 1);
+});
+
+test('beta 連結備援原因不包含原始網址', async () => {
+  for (const [url, id, reason] of [
+    [undefined, 'incident-1', 'missing_url'], ['private-invalid-url', 'incident-1', 'invalid_url'],
+    [consoleUrl, '<unsafe>', 'invalid_incident_id'], [consoleUrl.replace('https:', 'http:'), '0.og6tx4av51yf', 'unexpected_origin'],
+    [consoleUrl.replace('/incidents/', '/policies/'), '0.og6tx4av51yf', 'unexpected_path'],
+    [consoleUrl.replace('beta-project', 'other-project'), '0.og6tx4av51yf', 'unexpected_project'],
+    [consoleUrl.replace('https://', 'https://user@'), '0.og6tx4av51yf', 'url_has_credentials'],
+  ]) {
+    const records = [];
+    const handler = createNotifier({ ...options, log: row => records.push(row), fetchImpl: async () => ({ status: 200, ok: true, json: async () => ({ ok: true }) }) });
+    await handler({ body: push({ ...incident(options.mainAppPolicyName), incident_id: id, url }) }, response());
+    assert.equal(records.at(-1).link_fallback_reason, reason);
+    if (url) assert.ok(!JSON.stringify(records).includes(url));
+  }
+});
+
+test('beta 略過事件的各出口有固定原因且不傳送敏感資料', async () => {
+  const cases = [
+    [{ ...incident('private-policy'), scoping_project_id: 'other-project' }, 'invalid_incident'],
+    [{ ...incident('private-policy'), state: 'closed' }, 'unsupported_state'],
+    [incident('private-policy'), 'unmatched_policy'],
+  ];
+  for (const [item, reason] of cases) {
+    const records = [];
+    let calls = 0;
+    const handler = createNotifier({ ...options, chatId: 'private-chat-id', log: row => records.push(row), fetchImpl: async () => { calls++; } });
+    const res = response();
+    await handler({ body: push({ ...item, url: 'https://private-url.example/path', summary: 'private-incident-content' }) }, res);
+    assert.equal(res.statusCode, 204);
+    assert.equal(records.at(-1).outcome, 'ignored');
+    assert.equal(records.at(-1).reason, reason);
+    assert.equal(calls, 0);
+    for (const secret of ['private-policy', 'private-chat-id', 'private-url.example', 'private-incident-content', options.token]) assert.ok(!JSON.stringify(records).includes(secret));
+  }
+});
+
+test('beta Telegram 失敗原因及無旗標診斷紀錄', async () => {
+  for (const [fetchImpl, reason] of [
+    [async () => ({ status: 403, ok: false }), 'http_error'],
+    [async () => ({ status: 200, ok: true, json: async () => ({ ok: false }) }), 'bot_rejected'],
+    [async () => ({ status: 200, ok: true, json: async () => { throw new Error('private-response'); } }), 'invalid_response'],
+    [async () => { throw Object.assign(new Error('private-response'), { name: 'TimeoutError' }); }, 'timeout'],
+    [async () => { throw new Error('private-response'); }, 'connection_failed'],
+  ]) {
+    const records = [];
+    const handler = createNotifier({ ...options, log: row => records.push(row), fetchImpl });
+    const res = response();
+    await handler({ body: push(incident(options.mainAppPolicyName)) }, res);
+    assert.equal(res.statusCode, 500);
+    assert.equal(records.at(-1).outcome, 'send_failed');
+    assert.equal(records.at(-1).reason, reason);
+    assert.ok(!JSON.stringify(records).includes('private-response'));
+  }
+  const records = [];
+  const handler = createNotifier({ ...options, log: row => records.push(row), fetchImpl: async () => ({ ok: true, json: async () => ({ ok: true }) }) });
+  await handler({ body: push(incident(options.mainAppPolicyName)) }, response());
+  assert.deepEqual(records.map(row => row.event), ['telegram_request_received', 'telegram_api_result', 'telegram_request_completed']);
+});
+
+async function deliver(policy, fields, overrides = {}) {
   const sent = [];
-  const handler = createNotifier({ ...options, fetchImpl: async (_url, init) => {
+  const handler = createNotifier({ ...options, ...overrides, fetchImpl: async (_url, init) => {
     sent.push(JSON.parse(init.body));
     return { ok: true, json: async () => ({ ok: true }) };
   } });
@@ -28,6 +111,15 @@ async function deliver(policy, fields) {
   assert.equal(sent.length, 1);
   return sent[0];
 }
+
+test('beta 主應用事件關閉與提醒文案', async () => {
+  const closedTitle = '✅ Frozen Runner｜主應用程式恢復正常存取（health check 成功）';
+  assert.equal((await deliver(options.mainAppPolicyName, { state: 'closed', renotify: true, url: consoleUrl })).text.split('\n')[0], closedTitle);
+  assert.match((await deliver(options.mainAppPolicyName, { renotify: true, url: consoleUrl })).text, /事件仍開啟/);
+  assert.match((await deliver(options.mainAppPolicyName, { url: consoleUrl })).text, /無法正常存取/);
+  assert.match((await deliver('beta-echox-cosigner-health-failure', { renotify: true })).text, /無法正常存取/);
+  assert.equal((await deliver(options.mainAppPolicyName, { state: 'closed' }, { betaMonitoring: false })).text.split('\n')[0], closedTitle);
+});
 
 for (const [policy, title] of [
   [options.mainAppPolicyName, mainTitle],
@@ -78,7 +170,7 @@ test('備援不顯示看似網域的事件編號', async () => {
 test('格式錯誤及非目標事件回應 204 且不傳送', async () => {
   const sent = [];
   const handler = createNotifier({ ...options, fetchImpl: async () => { sent.push(true); } });
-  for (const body of [null, {}, { message: { data: 'not base64!' } }, push({ ...incident(options.mainAppPolicyName), state: 'closed' }), push(incident('other-policy'))]) {
+  for (const body of [null, {}, { message: { data: 'not base64!' } }, push({ ...incident('beta-echox-cosigner-health-failure'), state: 'closed' }), push(incident('other-policy'))]) {
     const res = response();
     await handler({ body }, res);
     assert.equal(res.statusCode, 204);

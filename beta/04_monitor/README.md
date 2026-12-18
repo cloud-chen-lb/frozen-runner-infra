@@ -55,6 +55,10 @@ Slack 前置作業由管理員依實際專案授權，不由腳本新增操作�
 
 Main App 有網址後：
 
+`09` 首次建立檢查時，須在可信任的互動終端依提示輸入 `X-UPTIME-TOKEN`，輸入不回顯；空白、取消或沒有終端時會停止。既有檢查不會詢問或更新此標頭，請使用 Cloud Monitoring Console 補設；Token 輪替須與負載平衡器管理員協調。
+
+重跑 `09` 時，既有檢查只更新路徑、方法、狀態碼、週期與逾時，不會寫回標頭。已被清掉的標頭不會還原，須在該環境的 Cloud Monitoring Console 重新加密補設；不要把 Token 貼到對話、指令或檔案。
+
 ```bash
 bash beta/04_monitor/scripts/09_setup-main-app-monitoring.sh
 bash beta/04_monitor/scripts/10_attach-slack-to-main-app.sh
@@ -119,6 +123,10 @@ bash beta/04_monitor/scripts/18_update-telegram-notifier.sh
 `18` 會建置新映像、建立 revision，再把 100% 流量切到該 revision。**成功後不用手動切流量、不用重跑 `06`，也不用改任何通知設定。** 下一筆原本就會送往 Telegram 的 Beta 告警，會用新版格式送到原本的群組。更新本身不會發測試訊息，也不會重送舊告警。
 
 `18` 不會補齊缺少的接線，也不改 IAM、Secret、Pub/Sub、通知管道或告警政策。Slack 文案不會跟著更新。建置會留下來源物件、日誌和映像，可能收費；指定的 staging bucket 不存在時，Cloud Build 會建立它。
+
+`18` 不設定也不清除 `BETA_MONITORING`；新程式不讀取殘留值。
+
+Beta notifier 的結構化診斷日誌與 Logs Explorer 查詢請見 [Telegram 手冊的診斷日誌](../../docs/monitoring/TelegramMonitoring.md#beta-診斷日誌)。完成紀錄的 `sent` 才代表 Telegram 接受，204 也可能代表略過或格式錯誤。
 
 如果流量沒切成或結果不明，先查目前 revision 與流量再決定，不要直接重跑 `18`。流量切換失敗時終端機會印出新 revision 名稱。
 

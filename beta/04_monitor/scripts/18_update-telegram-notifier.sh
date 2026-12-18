@@ -41,7 +41,7 @@ image_digest="$(
   jq -er --arg image "$image_tag" '[.results.images[]? | select(.name == $image) | .digest | select(type == "string" and test("^sha256:[0-9a-f]{64}$"))] | if length == 1 then .[0] else error("invalid image digest") end' <<<"$build_result" || exit 1
 )" || { printf '建置未完成，服務未更新。\n' >&2; exit 1; }
 
-# 先建立指定映像的 revision，不改 IAM、環境變數、Secret 或 Pub/Sub。--no-traffic 會把原本指向最新版的流量暫時固定到舊 revision。
+# 建立指定映像的 revision，不改 IAM、環境變數、Secret 或 Pub/Sub。--no-traffic 暫時固定舊流量。
 revision="$(gcloud run services update "$service" --project="$project" --region="$region" --image="${build_image}@${image_digest}" --no-traffic --format='value(status.latestCreatedRevisionName)')" || {
   printf '映像已建置，服務尚未更新。不要假設已回滾。\n' >&2
   exit 1

@@ -53,6 +53,7 @@ absent 'builds submit|run services update'
 FAIL_ON=''
 : >"$LOG"
 bash "$entry" >/dev/null 2>"$tmp/success-err"
+absent 'BETA_MONITORING'
 grep -q 'builds submit .*--project=test-project --region=asia-east1 --gcs-source-staging-dir=gs://test-project-sample-telegram-mon-source/telegram-source' "$LOG"
 grep -q 'run services update sample-telegram-notifier --project=test-project --region=asia-east1 --image=asia-east1-docker.pkg.dev/test-project/sample-container-repository/sample-telegram-notifier@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --no-traffic' "$LOG"
 grep -q 'run services update-traffic sample-telegram-notifier --project=test-project --region=asia-east1 --to-revisions=sample-telegram-notifier-new=100' "$LOG"

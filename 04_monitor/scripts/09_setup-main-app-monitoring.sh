@@ -41,18 +41,36 @@ if [[ "$(jq 'length' <<<"$policies")" == 0 ]]; then
 fi
 if [[ "$(jq 'length' <<<"$checks")" == 0 ]]; then
   # 建立公開 HTTPS 健康檢查，會產生週期性請求及可能的監控費用。
-  check="$(gcloud monitoring uptime create "$check_name" --project="$project" --resource-type=uptime-url --resource-labels="host=$host,project_id=$project" --protocol=https --path=/api/health --request-method=get --status-codes=200 --period=5 --timeout=10 --format='value(name)')"
+  if check="$(
+    set +x +v
+    set +a
+    unset uptime_token
+    if ! IFS= read -r -s -p '請輸入 X-UPTIME-TOKEN：' uptime_token </dev/tty; then
+      printf '\n未取得 Uptime Token，未建立檢查。\n' >&2
+      exit 1
+    fi
+    printf '\n' >&2
+    [[ "$uptime_token" == *[![:space:]]* ]] || { printf 'Uptime Token 不可空白。\n' >&2; exit 1; }
+    printf '%s' "$uptime_token" |
+      jq -Rs --arg name "$check_name" --arg host "$host" --arg project "$project" '
+        {displayName:$name, monitoredResource:{type:"uptime_url",labels:{host:$host, project_id:$project}},
+         period:"300s", timeout:"10s", httpCheck:{path:"/api/health", requestMethod:"GET", useSsl:true,
+         validateSsl:true, maskHeaders:true, headers:{"X-UPTIME-TOKEN":.}, acceptedResponseStatusCodes:[{statusValue:200}]}}' |
+      monitoring_post_uptime_check_private "$project"
+  )"; then :; else exit 1; fi
 else
-  check="$(jq -r '.[0].name' <<<"$checks")"
+  check="$(jq -er '.[0].name | if type == "string" then . else error("invalid uptime check name") end | if (split("/") | last | test("^[A-Za-z0-9_-]+\\z")) then . else error("invalid uptime check ID") end' <<<"$checks")"
   printf '既有檢查的主機與協定無法更新，請確認為 https://%s。\n' "$host" >&2
-  # 更新健康檢查可修改欄位，保留主機、協定及其他欄位。
-  gcloud monitoring uptime update "$check" --project="$project" --path=/api/health --request-method=get --set-status-codes=200 --period=5 --timeout=10 >/dev/null
+  check_id="${check##*/}"
+  patch='{"httpCheck":{"path":"/api/health","requestMethod":"GET","acceptedResponseStatusCodes":[{"statusValue":200}]},"period":"300s","timeout":"10s"}'
+  # 只更新路徑、方法、狀態碼、週期與逾時；遮罩不含標頭，避免把查詢回傳的遮蔽值寫回。
+  _monitoring_api_send PATCH "https://monitoring.googleapis.com/v3/projects/${project}/uptimeCheckConfigs/${check_id}?updateMask=httpCheck.path,httpCheck.requestMethod,httpCheck.acceptedResponseStatusCodes,period,timeout" "$patch" '' private >/dev/null
 fi
 check_id="${check##*/}"
 payload="$(mktemp)"
 trap 'rm -f "$payload"' EXIT
 jq -n --arg name "$policy_name" --arg project "$project" --arg check "$check_id" '
-  {displayName:$name,enabled:true,combiner:"OR",alertStrategy:{notificationPrompts:["OPENED"]},conditions:[{displayName:$name,conditionThreshold:{filter:("resource.type=\"uptime_url\" AND resource.label.project_id=\""+$project+"\" AND metric.type=\"monitoring.googleapis.com/uptime_check/check_passed\" AND metric.label.check_id=\""+$check+"\""),aggregations:[{alignmentPeriod:"300s",perSeriesAligner:"ALIGN_NEXT_OLDER",crossSeriesReducer:"REDUCE_COUNT_FALSE",groupByFields:["resource.label.project_id","resource.label.host"]}],comparison:"COMPARISON_GT",thresholdValue:1,duration:"300s",evaluationMissingData:"EVALUATION_MISSING_DATA_NO_OP",trigger:{count:1}}}]}' >"$payload"
+  {displayName:$name,enabled:true,combiner:"OR",alertStrategy:{notificationPrompts:["OPENED","CLOSED"]},conditions:[{displayName:$name,conditionThreshold:{filter:("resource.type=\"uptime_url\" AND resource.label.project_id=\""+$project+"\" AND metric.type=\"monitoring.googleapis.com/uptime_check/check_passed\" AND metric.label.check_id=\""+$check+"\""),aggregations:[{alignmentPeriod:"300s",perSeriesAligner:"ALIGN_NEXT_OLDER",crossSeriesReducer:"REDUCE_COUNT_FALSE",groupByFields:["resource.label.project_id","resource.label.host"]}],comparison:"COMPARISON_GT",thresholdValue:1,duration:"300s",evaluationMissingData:"EVALUATION_MISSING_DATA_NO_OP",trigger:{count:1}}}]}' >"$payload"
 if [[ "$(jq 'length' <<<"$policies")" == 0 ]]; then
   jq --arg summary "$summary" '.documentation = {content:$summary,mimeType:"text/markdown"}' "$payload" >"${payload}.new"
   mv "${payload}.new" "$payload"
